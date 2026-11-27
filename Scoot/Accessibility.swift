@@ -325,6 +325,9 @@ struct Accessibility {
                 // What the palette would call this element, or "(dropped)" when
                 // it would leave it out. This is the column that answers "⇧⌘J
                 // labels it, why has the palette nothing for it?".
+                let url = child.url("AXURL")?.absoluteString ?? ""
+                let actions = ((try? child.actionsAsStrings()) ?? []).joined(separator: ",")
+
                 var paletteLabel = ""
                 if PaletteSource.elementRoles.contains(role) {
                     if let label = PaletteSource.label(of: child, role: role) {
@@ -333,10 +336,16 @@ struct Accessibility {
                         paletteLabel = "(dropped: no name)"
                         unnamedButSearchable += 1
                     }
+                } else if PaletteSource.containerRoles.contains(role), actions.contains("AXPress") {
+                    // A clickable wrapper: the palette offers it as a row when it
+                    // can be named, so show how it would be called.
+                    if let label = PaletteSource.label(of: child, role: role) {
+                        paletteLabel = "container: " + label
+                    } else {
+                        paletteLabel = "(container: no name)"
+                        unnamedButSearchable += 1
+                    }
                 }
-
-                let url = child.url("AXURL")?.absoluteString ?? ""
-                let actions = ((try? child.actionsAsStrings()) ?? []).joined(separator: ",")
 
                 rows.append([
                     String(depth),

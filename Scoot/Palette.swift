@@ -54,6 +54,12 @@ struct PaletteItem {
     /// A second line under the label: a tab's address. Searchable.
     var detail: String? = nil
 
+    /// Set when the element is a clickable *wrapper* rather than a control: the
+    /// `<div role="button">` and list rows of Electron and web apps, which are
+    /// `AXGroup`s that press as a whole. Only the innermost wrapper of a nesting
+    /// chain is listed, so a row is not also offered as "the list", "the page".
+    var pressableContainer = false
+
     /// Set when the app reports the control as disabled but the palette keeps
     /// it anyway (see `elementItems`): pressing it goes through a real click.
     var clickInsteadOfPress = false
@@ -90,6 +96,25 @@ enum PaletteSource {
     /// Bounds the walk on heavy pages; the palette has to open fast.
     static let maximumElements = 1500
     static let maximumDepth = 64
+
+    /// Roles that press as a whole without being a control: the clickable
+    /// `<div>`/row wrappers of Electron and web apps (Beeper's chat rows,
+    /// Slack's sidebar items, a page's video tiles). They are offered only when
+    /// the app really advertises `AXPress` on them and a name can be found, but
+    /// that is the only way a row whose text is a heading ever gets a palette
+    /// row: the row itself is an unnamed group, and a heading is no control.
+    static let containerRoles: Set<String> = [
+        "AXGroup",
+        "AXRow",
+        "AXListItem",
+        "AXOutlineRow",
+        "AXCell",
+    ]
+
+    /// How many containers the scan may ask for their actions. Each answer is a
+    /// round trip to the app, and a page brings hundreds of groups: past this
+    /// budget the walk stops probing (controls are unaffected).
+    static let maximumContainerProbes = 600
 
     /// What a window scan produced.
     struct WindowScan {
@@ -200,6 +225,7 @@ enum PaletteSource {
 
         var items = [PaletteItem]()
         var unnamed = 0
+        var containerProbes = 0
         var windowFrame = focusedFrame
         var pageURL: URL?
 
@@ -262,15 +288,29 @@ enum PaletteSource {
 
                 let enabled = (try? child.attribute(.enabled) as Bool?) ?? true
 
-                if elementRoles.contains(role),
-                   enabled || (inDialog && role == Role.button.rawValue && rawFrame != nil) {
+                /// A control the palette would offer, before it knows whether it
+                /// has a name: without one there is nothing to type, so it is
+                /// left out (element mode, which labels by position, still reaches
+                /// it: that is what `unnamed` counts, and what the hand-off row
+                /// offers).
+                let isControl = elementRoles.contains(role)
+                    && (enabled || (inDialog && role == Role.button.rawValue && rawFrame != nil))
 
-                    // A control with no name cannot be found by typing, so it is
-                    // left out here (element mode, which labels by position and
-                    // not by name, still reaches it: that is what `unnamed`
-                    // counts, and what the hand-off row offers).
+                // A clickable wrapper: keep it only if it really presses, and
+                // only while the probe budget lasts (see `containerRoles`).
+                var isContainer = false
+                if !isControl, containerRoles.contains(role), enabled,
+                   rawFrame != nil, containerProbes < maximumContainerProbes {
+                    containerProbes += 1
+                    isContainer = ((try? child.actionsAsStrings()) ?? []).contains(Action.press.rawValue)
+                }
+
+                if isControl || isContainer {
+
                     guard let label = label(of: child, role: role) else {
-                        unnamed += 1
+                        if isControl {
+                            unnamed += 1
+                        }
                         traverse(child, depth: depth + 1, clip: childClip, inTabGroup: inTabGroup || role == Role.tabGroup.rawValue)
                         continue
                     }
@@ -282,7 +322,7 @@ enum PaletteSource {
                     items.append(PaletteItem(
                         kind: isTab ? .tab : .element,
                         label: label,
-                        context: isTab ? "tab" : roleName(role),
+                        context: isTab ? "tab" : (isContainer ? "row" : roleName(role)),
                         role: role,
                         element: child,
                         frame: frame,
@@ -290,6 +330,7 @@ enum PaletteSource {
                         // Safari's permission prompts list AXPress and report
                         // success, but ignore it ("Allow" did nothing once the
                         // prompt's window was key and its buttons enabled).
+                        pressableContainer: isContainer,
                         clickInsteadOfPress: !enabled || (inDialog && role == Role.button.rawValue && rawFrame != nil),
                         wasDisabledWhenScanned: !enabled
                     ))
@@ -328,7 +369,28 @@ enum PaletteSource {
             items.insert(contentsOf: pageCommands(url: pageURL, title: clean(title)), at: 0)
         }
 
-        return WindowScan(items: deduplicated(items), unnamed: unnamed)
+        return WindowScan(items: deduplicated(innermostContainers(items)), unnamed: unnamed)
+    }
+
+    /// Drops a clickable wrapper that holds another clickable wrapper.
+    ///
+    /// Electron nests them: the window is a pressing group, the message list is
+    /// a pressing group, and each row inside is another. Offering all three
+    /// would list the whole list under the name of its first row, so only the
+    /// deepest of a chain is kept — the row you actually mean.
+    private static func innermostContainers(_ items: [PaletteItem]) -> [PaletteItem] {
+        let frames = items.compactMap { $0.pressableContainer ? $0.frame : nil }
+        guard frames.count > 1 else {
+            return items
+        }
+        return items.filter { item in
+            guard item.pressableContainer, let frame = item.frame else {
+                return true
+            }
+            return !frames.contains { other in
+                other != frame && frame.contains(other)
+            }
+        }
     }
 
     /// The best human-readable name of an element, or nil when it has none.
@@ -341,7 +403,8 @@ enum PaletteSource {
     /// 1. the element's own name attributes (never its *value*: a control named
     ///    after its own content, or a slider after "50%", is unfindable);
     /// 2. `AXTitleUIElement`, the label object AppKit links a control to;
-    /// 3. the text below it, breadth-first, a few levels deep;
+    /// 3. the text below it, breadth-first, a few levels deep (for an empty
+    ///    composer, that is the placeholder);
     /// 4. the text of the row it sits in (its siblings, when exactly one has text);
     /// 5. for a link, the words of its address (`/programme/the-office`).
     ///
@@ -370,10 +433,21 @@ enum PaletteSource {
             return text
         }
 
+        // A composer or a search field reports no name of its own: the words in
+        // it are its label ("Message Luca Barbato on Signal"), exposed as a
+        // static text below the editable area. Read only while the field is
+        // empty: once the user types, that text is the content, and a row that
+        // renames itself with every keystroke is worse than no row.
+        if [Role.textField.rawValue, Role.textArea.rawValue, Role.comboBox.rawValue].contains(role) {
+            guard (element.string(.value) ?? "").isEmpty else {
+                return nil
+            }
+            return descendantText(of: element)
+        }
+
         // Only things that carry words somewhere below them are worth the walk.
-        // Fields are excluded: their value is the text, and naming a field after
-        // its own content would make it unfindable.
-        guard role == Role.link.rawValue || role == Role.button.rawValue || role == Role.menuButton.rawValue else {
+        guard role == Role.link.rawValue || role == Role.button.rawValue || role == Role.menuButton.rawValue
+            || containerRoles.contains(role) else {
             return nil
         }
 
