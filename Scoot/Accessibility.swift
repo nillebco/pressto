@@ -284,13 +284,16 @@ struct Accessibility {
         let windowFrame: CGRect = (try? focusedWindow.attribute(.frame)) ?? .zero
 
         lines.append("# window\t\(windowTitle)\t\(format(windowFrame.convertToCocoa()))")
-        lines.append(["# role", "subrole", "title", "description", "valueDescription", "identifier", "value", "enabled", "frame"].joined(separator: "\t"))
+        lines.append(["# depth", "role", "subrole", "title", "description", "valueDescription", "identifier", "value", "enabled", "frame", "paletteLabel", "url", "actions"].joined(separator: "\t"))
 
         var rows = [String]()
         var totalsByRole = [String: Int]()
         var elementsWithoutText = 0
+        /// Controls the palette would refuse for having no name, although a
+        /// text palette is exactly what this dump is meant to explain.
+        var unnamedButSearchable = 0
 
-        func traverse(node: UIElement) {
+        func traverse(node: UIElement, depth: Int = 0) {
 
             guard let children: [UIElement] = try? node.arrayAttribute(.children) else {
                 return
@@ -319,8 +322,25 @@ struct Accessibility {
                     elementsWithoutText += 1
                 }
 
+                // What the palette would call this element, or "(dropped)" when
+                // it would leave it out. This is the column that answers "⇧⌘J
+                // labels it, why has the palette nothing for it?".
+                var paletteLabel = ""
+                if PaletteSource.elementRoles.contains(role) {
+                    if let label = PaletteSource.label(of: child, role: role) {
+                        paletteLabel = label
+                    } else {
+                        paletteLabel = "(dropped: no name)"
+                        unnamedButSearchable += 1
+                    }
+                }
+
+                let url = child.url("AXURL")?.absoluteString ?? ""
+                let actions = ((try? child.actionsAsStrings()) ?? []).joined(separator: ",")
+
                 rows.append([
-                    role,
+                    String(depth),
+                    role.isEmpty ? child.string(.role) ?? "" : role,
                     (try? child.subrole())?.rawValue ?? "",
                     title,
                     description,
@@ -329,9 +349,13 @@ struct Accessibility {
                     value,
                     enabled ? "yes" : "no",
                     format(frame.convertToCocoa()),
-                ].joined(separator: "\t"))
+                    paletteLabel,
+                    url,
+                    actions,
+                ].map { $0.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ") }
+                 .joined(separator: "\t"))
 
-                traverse(node: child)
+                traverse(node: child, depth: depth + 1)
             }
 
         }
@@ -342,6 +366,7 @@ struct Accessibility {
 
         lines.append("# total\t\(rows.count)")
         lines.append("# without-any-text\t\(elementsWithoutText)")
+        lines.append("# palette-dropped\t\(unnamedButSearchable)")
 
         for (role, count) in totalsByRole.sorted(by: { $0.value > $1.value }) {
             lines.append("# count\t\(role.isEmpty ? "<none>" : role)\t\(count)")
@@ -360,4 +385,27 @@ struct Accessibility {
         )
     }
 
+}
+
+extension UIElement {
+
+    /// An attribute read without AXSwift's force-cast: web elements answer with
+    /// numbers, ranges and lists where a string is expected, and a force-cast
+    /// crashes the app (it did, on Zen).
+    func anyAttribute(_ name: String) -> Any? {
+        let value: Any?? = try? attribute(name)
+        return value ?? nil
+    }
+
+    func string(_ attribute: Attribute) -> String? {
+        string(attribute.rawValue)
+    }
+
+    func string(_ name: String) -> String? {
+        anyAttribute(name) as? String
+    }
+
+    func url(_ name: String) -> URL? {
+        anyAttribute(name) as? URL
+    }
 }

@@ -84,4 +84,26 @@ class PaletteSearchTests: XCTestCase {
         ]
         XCTAssertEqual(filter(items, "exp").first?.rows.first?.item.group, .commands)
     }
+
+    // MARK: - Labels from addresses
+
+    private func slug(_ string: String) -> String? {
+        PaletteSearch.slugLabel(URL(string: string)!)
+    }
+
+    func testLinkAddressNamesTheProgramme() {
+        XCTAssertEqual(slug("https://www.canalplus.com/programme/the-office"), "the office")
+        XCTAssertEqual(slug("https://example.com/dashboard/derniers-articles"), "derniers articles")
+    }
+
+    func testIdentifierSegmentsAreNotNames() {
+        // Hex blobs, mixed letter/digit ids and the root path are not words.
+        XCTAssertNil(slug("https://example.com/9f8e7d6c5b4a"))
+        XCTAssertNil(slug("https://example.com/watch/abc123xyz"))
+        // A single short segment is a route ("/watch"), not a name.
+        XCTAssertNil(slug("https://example.com/watch"))
+        // A long one still names the page.
+        XCTAssertEqual(slug("https://example.com/premium"), "premium")
+        XCTAssertNil(slug("https://example.com/"))
+    }
 }

@@ -132,3 +132,38 @@ enum PaletteSearch {
         return ranked.isEmpty ? [] : [Section(group: nil, rows: Array(ranked))]
     }
 }
+
+
+// MARK: - Naming from addresses
+
+extension PaletteSearch {
+
+    /// A readable name from the last meaningful path segment of a URL, or nil
+    /// when every segment looks like an identifier or a route word rather than
+    /// words.
+    ///
+    /// A link with no text of its own is often still named by where it points:
+    /// `/programme/the-office` is "the office" to whoever is searching for it.
+    static func slugLabel(_ url: URL) -> String? {
+        let segments = url.pathComponents.filter { $0 != "/" }.reversed()
+        for segment in segments {
+            let words = segment
+                .replacingOccurrences(of: "-", with: " ")
+                .replacingOccurrences(of: "_", with: " ")
+                .split(separator: " ")
+                .filter { word in
+                    word.contains { $0.isLetter }
+                        // Identifiers, not words: `9f8e7d6c5b4a`, `abc123xyz`.
+                        && !word.contains { $0.isNumber }
+                        && !(word.count > 6 && word.allSatisfy { $0.isHexDigit })
+                }
+            // Two words ("the office") always read as a name; a single one has
+            // to be long enough not to be a route word ("/regarder", "/watch").
+            let letters = words.map(\.count).reduce(0, +)
+            if words.count > 1 ? letters >= 3 : letters >= 6 {
+                return words.map { String($0) }.joined(separator: " ")
+            }
+        }
+        return nil
+    }
+}

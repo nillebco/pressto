@@ -91,16 +91,29 @@ enum PaletteSource {
     static let maximumElements = 1500
     static let maximumDepth = 64
 
+    /// What a window scan produced.
+    struct WindowScan {
+
+        /// Rows the palette can offer.
+        var items: [PaletteItem]
+
+        /// How many on-screen controls of a palette role had to be dropped for
+        /// having no readable name. Element mode still reaches those, because
+        /// it targets by position and not by name, so this count is what the
+        /// hand-off row ("Label the N unnamed controls") is built from.
+        var unnamed = 0
+    }
+
     /// Controls of the focused window that are actually on screen.
     ///
     /// Safe to call off the main thread: the AX API is thread-agnostic, and
     /// this is the slow half (~150 ms on a busy Zen window), so the palette
     /// opens first and fills in when it returns.
-    static func windowItems(for runningApp: NSRunningApplication) -> [PaletteItem] {
+    static func windowItems(for runningApp: NSRunningApplication) -> WindowScan {
 
         guard let app = Application(runningApp) else {
             OSLog.main.error("Palette: cannot open an accessibility application for \(runningApp.bundleIdentifier ?? "<unknown>", privacy: .public)")
-            return []
+            return WindowScan(items: [])
         }
 
         // Chromium/Electron apps (Teams, Slack, VS Code) keep their tree nearly
@@ -116,15 +129,15 @@ enum PaletteSource {
             BrowserSessions.supports(bundleIdentifier) ? BrowserSessions.beginReadingURLs(for: bundleIdentifier) : nil
         }
 
-        var items = elementItems(of: app)
+        var scan = elementItems(of: app)
 
         if let tabURLs {
-            items = withTabAddresses(items, from: tabURLs())
+            scan.items = withTabAddresses(scan.items, from: tabURLs())
         }
 
-        OSLog.main.log("Palette: \(items.count) element(s), \(items.filter { $0.kind == .tab }.count) tab(s), page commands: \(items.contains { $0.kind == .command } ? "yes" : "no", privacy: .public) for \(runningApp.bundleIdentifier ?? "<unknown>", privacy: .public) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        OSLog.main.log("Palette: \(scan.items.count) element(s), \(scan.items.filter { $0.kind == .tab }.count) tab(s), \(scan.unnamed) unnamed, page commands: \(scan.items.contains { $0.kind == .command } ? "yes" : "no", privacy: .public) for \(runningApp.bundleIdentifier ?? "<unknown>", privacy: .public) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
 
-        return items
+        return scan
     }
 
     /// Gives each tab its address, matched by title. Duplicate titles are
@@ -175,17 +188,18 @@ enum PaletteSource {
 
     // MARK: - Window elements
 
-    private static func elementItems(of app: Application) -> [PaletteItem] {
+    private static func elementItems(of app: Application) -> WindowScan {
 
         // Some apps report no focused window while a sheet is up; fall back to
         // the main window.
         guard let window: UIElement = (try? app.attribute(.focusedWindow)) ?? (try? app.attribute(.mainWindow)),
               let focusedFrame: CGRect = try? window.attribute(.frame) else {
             OSLog.main.log("Palette: no focused or main window")
-            return []
+            return WindowScan(items: [])
         }
 
         var items = [PaletteItem]()
+        var unnamed = 0
         var windowFrame = focusedFrame
         var pageURL: URL?
 
@@ -249,8 +263,17 @@ enum PaletteSource {
                 let enabled = (try? child.attribute(.enabled) as Bool?) ?? true
 
                 if elementRoles.contains(role),
-                   enabled || (inDialog && role == Role.button.rawValue && rawFrame != nil),
-                   let label = label(of: child, role: role) {
+                   enabled || (inDialog && role == Role.button.rawValue && rawFrame != nil) {
+
+                    // A control with no name cannot be found by typing, so it is
+                    // left out here (element mode, which labels by position and
+                    // not by name, still reaches it: that is what `unnamed`
+                    // counts, and what the hand-off row offers).
+                    guard let label = label(of: child, role: role) else {
+                        unnamed += 1
+                        traverse(child, depth: depth + 1, clip: childClip, inTabGroup: inTabGroup || role == Role.tabGroup.rawValue)
+                        continue
+                    }
 
                     let frame = rawFrame.map { $0.convertToCocoa() }
                     let subrole: String? = role == Role.radioButton.rawValue ? (try? child.attribute(.subrole)) : nil
@@ -305,35 +328,134 @@ enum PaletteSource {
             items.insert(contentsOf: pageCommands(url: pageURL, title: clean(title)), at: 0)
         }
 
-        return deduplicated(items)
+        return WindowScan(items: deduplicated(items), unnamed: unnamed)
     }
 
-    /// The best human-readable name of an element, or nil when it has none
-    /// (an unlabeled icon button is useless in a text palette).
-    private static func label(of element: UIElement, role: String) -> String? {
+    /// The best human-readable name of an element, or nil when it has none.
+    ///
+    /// A control is rarely named on the control itself: on the web and in
+    /// Electron apps the words live in a child, in a sibling of the row, in a
+    /// separate label object, or only in the address it points at. So this
+    /// walks the accessibility graph outward until something readable turns up:
+    ///
+    /// 1. the element's own name attributes (never its *value*: a control named
+    ///    after its own content, or a slider after "50%", is unfindable);
+    /// 2. `AXTitleUIElement`, the label object AppKit links a control to;
+    /// 3. the text below it, breadth-first, a few levels deep;
+    /// 4. the text of the row it sits in (its siblings, when exactly one has text);
+    /// 5. for a link, the words of its address (`/programme/the-office`).
+    ///
+    /// Returns nil only when all of that is empty — an icon button with no text
+    /// anywhere near it, which a text palette has nothing to offer for anyway
+    /// (see `WindowScan.unnamed`). Internal so the accessibility dump can show,
+    /// per element, what the palette would call it.
+    static func label(of element: UIElement, role: String) -> String? {
 
-        let candidates: [String?] = [
-            try? element.attribute(.title),
-            try? element.attribute(.description),
-            try? element.attribute(.help),
-            try? element.attribute("AXPlaceholderValue"),
+        let own = [
+            element.string(.title),
+            element.string(.description),
+            element.string(.help),
+            element.string("AXPlaceholderValue"),
         ]
 
-        if let text = candidates.lazy.compactMap({ $0 }).map(clean).first(where: { !$0.isEmpty }) {
+        if let text = own.lazy.compactMap({ $0 }).map(clean).first(where: { !$0.isEmpty }) {
             return text
         }
 
-        // Web links usually carry their text in a static-text child, not in
-        // their own title.
-        if role == Role.link.rawValue || role == Role.button.rawValue,
-           let children: [UIElement] = try? element.arrayAttribute(.children) {
-            for child in children.prefix(4) {
-                if let value: String = try? child.attribute(.value), !clean(value).isEmpty {
-                    return clean(value)
-                }
-            }
+        // Native controls (a search field, a stepper) keep their label in a
+        // separate object: no text child, no title of their own.
+        if let titleElement: UIElement = try? element.attribute("AXTitleUIElement"),
+           titleElement != element,
+           let text = text(of: titleElement) ?? descendantText(of: titleElement) {
+            return text
         }
 
+        // Only things that carry words somewhere below them are worth the walk.
+        // Fields are excluded: their value is the text, and naming a field after
+        // its own content would make it unfindable.
+        guard role == Role.link.rawValue || role == Role.button.rawValue || role == Role.menuButton.rawValue else {
+            return nil
+        }
+
+        if let text = descendantText(of: element) {
+            return text
+        }
+
+        if let text = rowText(around: element) {
+            return text
+        }
+
+        // Last resort for a link: its address, which on streaming sites names
+        // the programme ("/programme/the-office" → "the office").
+        if role == Role.link.rawValue, let url = element.url("AXURL"), let slug = PaletteSearch.slugLabel(url) {
+            return slug
+        }
+
+        return nil
+    }
+
+    /// The first text an element carries itself: its value, title or description.
+    private static func text(of element: UIElement) -> String? {
+        [element.string(.value), element.string(.title), element.string(.description)]
+            .compactMap { $0 }
+            .map(clean)
+            .first { !$0.isEmpty }
+    }
+
+    /// The first text found breadth-first under `element`, a few levels deep.
+    ///
+    /// Bounded on purpose: on a page, a link can contain half the document, and
+    /// the palette has to open fast.
+    private static func descendantText(of element: UIElement) -> String? {
+        var level: [UIElement] = [element]
+        var visited = 0
+        for _ in 0..<4 {
+            var next = [UIElement]()
+            for node in level {
+                let children: [UIElement] = (try? node.arrayAttribute(.children)) ?? []
+                for child in children.prefix(8) where child != node {
+                    visited += 1
+                    if let text = text(of: child) {
+                        return text
+                    }
+                    next.append(child)
+                }
+                if visited > 40 { return nil }
+            }
+            level = next
+        }
+        return nil
+    }
+
+    /// The text of the row an unnamed control sits in.
+    ///
+    /// Electron lists (Beeper's message rows, Slack's sidebar) draw the clickable
+    /// layer beside the text instead of around it, so the name is a *sibling*,
+    /// not a descendant. Walk up a few containers and use the first one that
+    /// holds exactly one distinct text outside the control's own subtree; two or
+    /// more texts mean the row cannot name this control unambiguously.
+    private static func rowText(around element: UIElement) -> String? {
+        var node = element
+        for _ in 0..<3 {
+            guard let parent: UIElement = try? node.attribute(.parent),
+                  parent != node,
+                  let children: [UIElement] = try? parent.arrayAttribute(.children) else {
+                return nil
+            }
+            var texts = Set<String>()
+            for child in children where child != node {
+                if let text = text(of: child) ?? descendantText(of: child) {
+                    texts.insert(text)
+                }
+            }
+            if texts.count == 1 {
+                return texts.first
+            }
+            if texts.count > 1 {
+                return nil
+            }
+            node = parent
+        }
         return nil
     }
 

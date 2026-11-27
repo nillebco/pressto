@@ -441,6 +441,49 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// A palette row that dumps the accessibility tree of the window the palette
+    /// is over — the one you are looking at, rather than whichever app Pressto
+    /// was last invoked on (the menu bar item's target, often the terminal).
+    private func dumpCommand(for app: NSRunningApplication) -> PaletteItem {
+        PaletteItem(kind: .command, label: "Dump accessibility elements", context: "debug", role: "", element: nil, frame: nil, run: { [weak self] in
+            // On the main thread, like the menu item: a big page blocks for a
+            // moment, which is fine for a diagnostic.
+            if self?.dumpAccessibilityElements(of: app) != nil {
+                NSSound(named: "Glass")?.play()
+            } else {
+                NSSound.beep()
+            }
+        })
+    }
+
+    /// A palette row that hands the window over to element mode.
+    ///
+    /// The palette reaches controls by name, so the ones that report none (icon
+    /// buttons, Electron `<div role="button">` layers) are left out of it.
+    /// Element mode labels by position, so it reaches them anyway — the row is
+    /// how the user learns they exist and gets to them without guessing.
+    private func unnamedControlsCommand(count: Int, for app: NSRunningApplication) -> PaletteItem? {
+
+        guard count > 0 else {
+            return nil
+        }
+
+        return PaletteItem(
+            kind: .command,
+            label: "Label \(count) unnamed control\(count == 1 ? "" : "s")",
+            context: "element mode",
+            role: "",
+            element: nil,
+            frame: nil,
+            run: { [weak self] in
+                // The palette has closed and the target app is active by now
+                // (`perform` hands focus back first), so this is a plain
+                // element-mode invoke over the same app.
+                self?.bringToForeground(using: .element)
+            }
+        )
+    }
+
     // MARK: Activation
 
     func bringToForeground() {
@@ -539,7 +582,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let maximumAttempts = 8
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            let windowItems = PaletteSource.windowItems(for: app)
+            let scan = PaletteSource.windowItems(for: app)
             let menuItems = PaletteSource.menuItems(for: app)
 
             DispatchQueue.main.async {
@@ -550,9 +593,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard generation == self.paletteGeneration, self.palette.isVisible else {
                     return
                 }
-                self.palette.update(items: windowItems + menuItems)
+                let commands = [self.dumpCommand(for: app), self.unnamedControlsCommand(count: scan.unnamed, for: app)]
+                    .compactMap { $0 }
+                self.palette.update(items: scan.items + menuItems + commands)
 
-                guard waking, windowItems.count < 10, attempt < maximumAttempts else {
+                guard waking, scan.items.count < 10, attempt < maximumAttempts else {
                     return
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
