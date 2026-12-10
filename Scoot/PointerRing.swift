@@ -130,13 +130,32 @@ enum PointerRing {
 
     /// The frame of the overlay window that draws a ring centered on `point`
     /// (global Cocoa screen coordinates): a square big enough for the ring at
-    /// its widest, plus the halo behind it. Deliberately not clamped to the
-    /// screen: at a display edge the window may extend off-screen so the
-    /// ring stays centered exactly on the point — `RingView` draws at the
-    /// point wherever AppKit ends up placing the window.
+    /// its widest, plus the halo behind it. Pure geometry — clamping to the
+    /// screen that will hold the window happens at show time, in
+    /// `clampedOverlayFrame(centeredOn:in:spec:)`.
     static func overlayFrame(centeredOn point: NSPoint, spec: Spec = `default`) -> CGRect {
         let side = 2 * (spec.maximumRadius + spec.overlayMargin)
         return CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
+    }
+
+    /// The point overlay's frame intersected with the frame of the screen
+    /// holding the point: with "Displays have separate Spaces" on, a window
+    /// straddling a display edge appears only on the display holding most of
+    /// it, hiding the ring from the display the pointer is actually on — the
+    /// clamp keeps the window on the pointer's own display. The intersection
+    /// may shrink the window (clipping the ring at the display edge), but the
+    /// ring stays exactly centered on the point: `RingView` draws it relative
+    /// to wherever the window actually ended up. With no screen containing
+    /// the point (`screenFrame` nil) there is nothing to clamp to, and the
+    /// frame is returned as-is.
+    static func clampedOverlayFrame(centeredOn point: NSPoint,
+                                    in screenFrame: CGRect?,
+                                    spec: Spec = `default`) -> CGRect {
+        let frame = overlayFrame(centeredOn: point, spec: spec)
+        guard let screenFrame else {
+            return frame
+        }
+        return frame.intersection(screenFrame)
     }
 
     /// The frame of the overlay window that highlights `frame` (global Cocoa
@@ -332,7 +351,14 @@ final class RingOverlay {
         let frame: CGRect
         switch target {
         case .point(let point):
-            frame = PointerRing.overlayFrame(centeredOn: point, spec: spec)
+            // Clamp to the frame of the screen holding the pointer: a window
+            // straddling two displays appears on only one of them when
+            // Spaces are separate, and the ring must stay on the display the
+            // pointer is on. `RingView` draws relative to the window's actual
+            // origin, so the ring still lands exactly on the point — only
+            // the part beyond the display edge is clipped.
+            let screenFrame = NSScreen.screens.first { $0.frame.contains(point) }?.frame
+            frame = PointerRing.clampedOverlayFrame(centeredOn: point, in: screenFrame, spec: spec)
         case .frame(let rect):
             frame = PointerRing.overlayFrame(around: rect, spec: spec)
         }

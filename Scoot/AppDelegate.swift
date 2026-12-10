@@ -441,37 +441,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// A palette row that dumps the accessibility tree of the window the palette
-    /// is over — the one you are looking at, rather than whichever app Pressto
-    /// was last invoked on (the menu bar item's target, often the terminal).
-    private func dumpCommand(for app: NSRunningApplication) -> PaletteItem {
-        PaletteItem(kind: .command, label: "Dump accessibility elements", context: "debug", role: "", element: nil, frame: nil, run: { [weak self] in
-            // On the main thread, like the menu item: a big page blocks for a
-            // moment, which is fine for a diagnostic.
-            if self?.dumpAccessibilityElements(of: app) != nil {
-                NSSound(named: "Glass")?.play()
-            } else {
-                NSSound.beep()
-            }
-        })
-    }
-
-    /// Palette rows for the pointer locator: always offered, over any app —
-    /// before the window scan lands as well as after (see `showPalette` and
-    /// `scanPalette`), because they work everywhere, unlike the controls the
-    /// scan finds.
-    ///
-    /// The same action sits behind the show-pointer shortcut (unbound by
-    /// default), so the pointer can be found with the keyboard alone.
-    private func pointerCommands() -> [PaletteItem] {
-        [
-            PaletteItem(kind: .command, label: "Show pointer", context: "pointer", role: "", element: nil, frame: nil, run: { [weak self] in
-                self?.showPointer()
-            }),
-            PaletteItem(kind: .command, label: "Move pointer to focused window", context: "pointer", role: "", element: nil, frame: nil, run: { [weak self] in
-                self?.movePointerToFocusedWindow()
-            }),
-        ]
+    /// Attaches the app delegate's actions to the palette's command rows.
+    /// The row set and its order — what the palette offers, and where — live
+    /// in `PaletteCommandRow` (pure, unit-tested); this is where each row
+    /// gets something to run.
+    private func commandItems(_ rows: [PaletteCommandRow], for app: NSRunningApplication) -> [PaletteItem] {
+        rows.map { row in
+            PaletteItem(kind: .command, label: row.label, context: row.context, role: "", element: nil, frame: nil, run: { [weak self] in
+                switch row {
+                case .dumpAccessibilityElements:
+                    // On the main thread, like the menu item: a big page
+                    // blocks for a moment, which is fine for a diagnostic.
+                    if self?.dumpAccessibilityElements(of: app) != nil {
+                        NSSound(named: "Glass")?.play()
+                    } else {
+                        NSSound.beep()
+                    }
+                case .showPointer:
+                    self?.showPointer()
+                case .movePointerToFocusedWindow:
+                    self?.movePointerToFocusedWindow()
+                }
+            })
+        }
     }
 
     /// A palette row that hands the window over to element mode.
@@ -621,7 +613,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // stays frontmost and the panel cannot be hidden by a refused activation.
         // The pointer rows open with the panel — they work over any app, so
         // they need no scan to land.
-        palette.show(items: (menuItemCache[pid] ?? []) + pointerCommands(), over: windowFrame)
+        palette.show(items: (menuItemCache[pid] ?? []) + commandItems(PaletteCommandRow.pointerRows, for: app), over: windowFrame)
 
         scanPalette(of: app, generation: generation, waking: waking)
     }
@@ -645,7 +637,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard generation == self.paletteGeneration, self.palette.isVisible else {
                     return
                 }
-                var commands = [self.dumpCommand(for: app)] + self.pointerCommands()
+                var commands = self.commandItems(PaletteCommandRow.rowsAfterScan, for: app)
                 if let unnamed = self.unnamedControlsCommand(count: scan.unnamed, for: app) {
                     commands.append(unnamed)
                 }

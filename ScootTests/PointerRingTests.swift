@@ -36,14 +36,50 @@ final class PointerRingTests: XCTestCase {
     }
 
     func testPointOverlayFrameIsNotClampedToAnyScreen() {
-        // Off-screen points keep a frame centered on them: at a display edge
-        // the window is allowed to extend beyond the screen so the ring lands
-        // exactly on the point.
+        // The pure frame is geometry only: off-screen points keep a frame
+        // centered on them; `RingOverlay.show` does the clamping against
+        // the screen that holds the point (see the clamped tests below).
         let point = NSPoint(x: -600, y: -50)
         let frame = PointerRing.overlayFrame(centeredOn: point, spec: spec)
 
         XCTAssertEqual(frame.midX, -600)
         XCTAssertEqual(frame.midY, -50)
+    }
+
+    func testClampedPointOverlayFrameStaysOnThePointersDisplay() {
+        // A point just inside a display's left edge: the intersection keeps
+        // the overlay window on that display — a window straddling the edge
+        // would appear on only one of two displays when Spaces are separate
+        // — at the cost of clipping the ring beyond the edge.
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let point = NSPoint(x: 10, y: 400)
+
+        let frame = PointerRing.clampedOverlayFrame(centeredOn: point, in: screen, spec: spec)
+
+        // The unclamped frame spans x −24…44; only 0…44 fits the display.
+        XCTAssertEqual(frame, CGRect(x: 0, y: 366, width: 44, height: 68))
+        XCTAssertTrue(screen.contains(frame))
+    }
+
+    func testClampedPointOverlayFrameStillContainsThePoint() {
+        // However the clamp shrinks the window, the point stays inside it:
+        // `RingView` draws the ring relative to the window's actual origin,
+        // so it still lands exactly on the point.
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+
+        for point in [NSPoint(x: 0, y: 0), NSPoint(x: 0, y: 400),
+                      NSPoint(x: 10, y: 400), NSPoint(x: 999, y: 799)] {
+            let frame = PointerRing.clampedOverlayFrame(centeredOn: point, in: screen, spec: spec)
+            XCTAssertTrue(frame.contains(point), "lost \(point) from \(frame)")
+        }
+    }
+
+    func testPointOverlayFrameIsUnclampedWhenNoScreenContainsThePoint() {
+        // Nothing to clamp to: the frame keeps its full, point-centered size.
+        let point = NSPoint(x: -600, y: -50)
+
+        XCTAssertEqual(PointerRing.clampedOverlayFrame(centeredOn: point, in: nil, spec: spec),
+                       PointerRing.overlayFrame(centeredOn: point, spec: spec))
     }
 
     func testFrameOverlayFrameGrowsByPaddingPulseAndMargin() {

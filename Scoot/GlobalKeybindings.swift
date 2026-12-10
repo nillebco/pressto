@@ -24,9 +24,10 @@ extension KeyboardShortcuts.Name {
         default: .init(.h, modifiers: [.command, .shift])
     )
 
-    /// Unbound by default, so it cannot shadow an app shortcut or collide
-    /// with the ⇧⌘H/J/K/L family; the user picks one in Settings (⇧⌘P is a
-    /// good choice — it only shadows Page Setup).
+    /// Unbound by default, so it cannot collide with the ⇧⌘H/J/K/L family;
+    /// once bound, a global shortcut can shadow any app's own, so the user
+    /// picks the chord in Settings (⌃⌥⌘P is a good choice — ⇧⌘P would steal
+    /// VS Code's Command Palette and Firefox's private window).
     static let showPointer = Self("showPointer")
 
 }
