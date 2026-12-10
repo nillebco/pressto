@@ -158,6 +158,16 @@ enum PointerRing {
         return frame.intersection(screenFrame)
     }
 
+    /// The frame, among `screenFrames`, of the screen holding `point`.
+    ///
+    /// `NSMouseInRect` rather than `CGRect.contains`: on the top pixel row
+    /// (the menu bar) `NSEvent.mouseLocation.y` equals the screen's `maxY`,
+    /// which `contains` treats as outside, so no screen matched and the ring
+    /// went unclamped.
+    static func screenFrame(containing point: NSPoint, in screenFrames: [CGRect]) -> CGRect? {
+        screenFrames.first { NSMouseInRect(point, $0, false) }
+    }
+
     /// The frame of the overlay window that highlights `frame` (global Cocoa
     /// screen coordinates): the frame grown by its padding, the pulse at its
     /// widest, and the margin.
@@ -357,7 +367,7 @@ final class RingOverlay {
             // pointer is on. `RingView` draws relative to the window's actual
             // origin, so the ring still lands exactly on the point — only
             // the part beyond the display edge is clipped.
-            let screenFrame = NSScreen.screens.first { $0.frame.contains(point) }?.frame
+            let screenFrame = PointerRing.screenFrame(containing: point, in: NSScreen.screens.map(\.frame))
             frame = PointerRing.clampedOverlayFrame(centeredOn: point, in: screenFrame, spec: spec)
         case .frame(let rect):
             frame = PointerRing.overlayFrame(around: rect, spec: spec)

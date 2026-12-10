@@ -82,6 +82,16 @@ final class PointerRingTests: XCTestCase {
                        PointerRing.overlayFrame(centeredOn: point, spec: spec))
     }
 
+    func testScreenLookupIncludesTheTopPixelRow() {
+        // The menu bar row: mouseLocation.y == maxY must still find the screen.
+        let lower = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let upper = CGRect(x: 0, y: 800, width: 1000, height: 800)
+
+        XCTAssertEqual(PointerRing.screenFrame(containing: NSPoint(x: 500, y: 800), in: [lower]), lower)
+        XCTAssertEqual(PointerRing.screenFrame(containing: NSPoint(x: 500, y: 1600), in: [lower, upper]), upper)
+        XCTAssertNil(PointerRing.screenFrame(containing: NSPoint(x: -600, y: -50), in: [lower, upper]))
+    }
+
     func testFrameOverlayFrameGrowsByPaddingPulseAndMargin() {
         let frame = CGRect(x: 10, y: 10, width: 20, height: 40)
         let overlay = PointerRing.overlayFrame(around: frame, spec: spec)
