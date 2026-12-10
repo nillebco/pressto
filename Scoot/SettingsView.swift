@@ -111,6 +111,7 @@ struct KeybindingsSettingsView: View {
             KeyboardShortcuts.Recorder(for: .useElementBasedNavigation).formLabel(Text("Element-Based Navigation:"))
             KeyboardShortcuts.Recorder(for: .useGridBasedNavigation).formLabel(Text("Grid-Based Navigation:"))
             KeyboardShortcuts.Recorder(for: .useFreestyleNavigation).formLabel(Text("Freestyle Navigation:"))
+            KeyboardShortcuts.Recorder(for: .showPointer).formLabel(Text("Show Pointer:"))
 //            Spacer()
 //                .frame(height: 40)
 //            Button("Restore Defaults", action: restoreDefaultsAction).formLabel(Text("Reset:"))

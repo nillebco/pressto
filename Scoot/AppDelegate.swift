@@ -456,6 +456,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
     }
 
+    /// Palette rows for the pointer locator: always offered, over any app —
+    /// before the window scan lands as well as after (see `showPalette` and
+    /// `scanPalette`), because they work everywhere, unlike the controls the
+    /// scan finds.
+    ///
+    /// The same action sits behind the show-pointer shortcut (unbound by
+    /// default), so the pointer can be found with the keyboard alone.
+    private func pointerCommands() -> [PaletteItem] {
+        [
+            PaletteItem(kind: .command, label: "Show pointer", context: "pointer", role: "", element: nil, frame: nil, run: { [weak self] in
+                self?.showPointer()
+            }),
+            PaletteItem(kind: .command, label: "Move pointer to focused window", context: "pointer", role: "", element: nil, frame: nil, run: { [weak self] in
+                self?.movePointerToFocusedWindow()
+            }),
+        ]
+    }
+
     /// A palette row that hands the window over to element mode.
     ///
     /// The palette reaches controls by name, so the ones that report none (icon
@@ -526,6 +544,38 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bringToForeground()
     }
 
+    // MARK: Pointer
+
+    /// Shows the locator ring around the pointer — the action behind the
+    /// show-pointer shortcut (unbound by default) and the palette's
+    /// always-present "Show pointer" row. The ring pulses for ~1.5 s on a
+    /// click-through overlay, over every Space of the display holding the
+    /// pointer; with Reduce Motion it is drawn static.
+    func showPointer(at point: NSPoint = NSEvent.mouseLocation) {
+        PointerRing.show(at: point, color: UserSettings.shared.primaryColor)
+    }
+
+    /// Centers the pointer on the focused window of the palette's target app
+    /// (the window you were searching in), then shows the locator ring around
+    /// its new position. With no window to aim at, the ring is still shown
+    /// around the current position — finding the pointer is the point.
+    func movePointerToFocusedWindow() {
+        let candidate = currentApp ?? lastExternalApp ?? NSWorkspace.shared.frontmostApplication
+
+        guard let app = candidate,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let frame = PaletteSource.focusedWindowFrame(of: app) else {
+            showPointer()
+            return
+        }
+
+        // The ring is drawn at the destination directly: `NSEvent.mouseLocation`
+        // may not have caught up with the posted move event yet.
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        Mouse().move(to: center)
+        showPointer(at: center)
+    }
+
     // MARK: Palette
 
     lazy var palette: PaletteController = {
@@ -569,7 +619,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // No `NSApp.activate`: the panel is non-activating, so the target app
         // stays frontmost and the panel cannot be hidden by a refused activation.
-        palette.show(items: menuItemCache[pid] ?? [], over: windowFrame)
+        // The pointer rows open with the panel — they work over any app, so
+        // they need no scan to land.
+        palette.show(items: (menuItemCache[pid] ?? []) + pointerCommands(), over: windowFrame)
 
         scanPalette(of: app, generation: generation, waking: waking)
     }
@@ -593,8 +645,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard generation == self.paletteGeneration, self.palette.isVisible else {
                     return
                 }
-                let commands = [self.dumpCommand(for: app), self.unnamedControlsCommand(count: scan.unnamed, for: app)]
-                    .compactMap { $0 }
+                var commands = [self.dumpCommand(for: app)] + self.pointerCommands()
+                if let unnamed = self.unnamedControlsCommand(count: scan.unnamed, for: app) {
+                    commands.append(unnamed)
+                }
                 self.palette.update(items: scan.items + menuItems + commands)
 
                 guard waking, scan.items.count < 10, attempt < maximumAttempts else {

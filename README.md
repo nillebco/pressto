@@ -33,7 +33,7 @@ Press ⇧⌘H in any app. A search field opens over the focused window, listing:
 
 | Group | What it holds |
 | --- | --- |
-| Quick actions | copy the page address, as a Markdown link, or the page title (browsers) |
+| Quick actions | copy the page address, as a Markdown link, or the page title (browsers); *Show pointer* and *Move pointer to focused window*, always, in any app |
 | Window | the focused window's buttons, links, fields and tabs |
 | Tabs | browser tabs, matched by address as well as title (Safari, Chrome, Brave, Edge, Vivaldi, Zen, Firefox) |
 | Menu | every item of the app's menu bar |
@@ -84,7 +84,7 @@ Type a sequence and the pointer jumps there; then click, drag or nudge it from t
 
 ## Usage
 
-To activate Pressto in the **element-based navigation mode**, use the ⇧⌘J global keyboard shortcut. Alternatively, to activate Pressto in the **grid-based navigation mode**, use the ⇧⌘K global keyboard shortcut. And for **freestyle mode**, use the ⇧⌘L global keyboard shortcut. The **palette** opens with ⇧⌘H (see [The palette](#the-palette)). (These shortcuts can be customized.)
+To activate Pressto in the **element-based navigation mode**, use the ⇧⌘J global keyboard shortcut. Alternatively, to activate Pressto in the **grid-based navigation mode**, use the ⇧⌘K global keyboard shortcut. And for **freestyle mode**, use the ⇧⌘L global keyboard shortcut. The **palette** opens with ⇧⌘H (see [The palette](#the-palette)). (These shortcuts can be customized.) A further shortcut, unbound by default, flashes a ring around the pointer so it can be found from the keyboard (see [Keybindings](#keybindings)).
 
 As long as Pressto is running, any of these hotkeys will bring the app to the foreground, and activate the requested mode.
 
@@ -144,8 +144,11 @@ Global keybindings are always active, as long as Pressto is currently running.
 | ⇧⌘K              | Use grid-based navigation (bring Pressto to foreground)    |
 | ⇧⌘L              | Use freestyle mode (bring Pressto to foreground)           |
 | ⇧⌘H              | Open the command palette over the focused window           |
+| (unbound)        | Show the pointer: a pulsing ring around it, on whichever display holds it |
 
 All global keybindings are fully customizable. To modify the keybindings, click Pressto's menu bar icon, then “Settings…”, and select the “Keybindings” tab.
+
+The **show pointer** shortcut is unbound by default, so it cannot collide with the ⇧⌘H/J/K/L family or with any app's own shortcuts. It flashes a ring around the pointer for about 1.5 seconds — over every Space of the display the pointer is on, click-through, moving and clicking nothing — which finds a lost pointer from the keyboard alone (no shake-to-locate needed). ⇧⌘P is a good binding to pick (it only shadows *Page Setup…*). The palette always offers the same action as *Show pointer*, plus *Move pointer to focused window*, which centers the pointer on the focused window first; both work even with no shortcut bound. With the system's Reduce Motion enabled, the ring is drawn as a static circle instead of a pulse.
 
 #### Local Keybindings
 

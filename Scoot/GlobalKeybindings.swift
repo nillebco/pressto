@@ -24,6 +24,11 @@ extension KeyboardShortcuts.Name {
         default: .init(.h, modifiers: [.command, .shift])
     )
 
+    /// Unbound by default, so it cannot shadow an app shortcut or collide
+    /// with the ⇧⌘H/J/K/L family; the user picks one in Settings (⇧⌘P is a
+    /// good choice — it only shadows Page Setup).
+    static let showPointer = Self("showPointer")
+
 }
 
 
@@ -50,6 +55,10 @@ struct GlobalKeybindings {
 
         KeyboardShortcuts.onKeyUp(for: .showPalette) {
             appDelegate?.showPalette()
+        }
+
+        KeyboardShortcuts.onKeyUp(for: .showPointer) {
+            appDelegate?.showPointer()
         }
 
     }
