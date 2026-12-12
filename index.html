@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pressto — press any button on your Mac by name</title>
-<meta name="description" content="Pressto is a keyboard palette for every Mac app. Press ⇧⌘H, type a few letters of the button, menu or tab you want, and press Return.">
-<meta property="og:title" content="Pressto — press any button on your Mac by name">
-<meta property="og:description" content="Press ⇧⌘H, type a few letters, press Return. Buttons, menus and browser tabs in any Mac app, from the keyboard.">
+<title>Pressto — put the mouse away</title>
+<meta name="description" content="Pressto makes the keyboard your only input on the Mac: press any button, menu or tab by name, and point at anything else without touching the mouse.">
+<meta property="og:title" content="Pressto — put the mouse away">
+<meta property="og:description" content="The keyboard as your only input on the Mac. Press any visible button by name; point at the rest with hints and a keyboard grid.">
 <meta property="og:url" content="https://pressto.app/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ed6b21'/%3E%3Ctext x='50' y='70' font-size='60' text-anchor='middle' fill='white' font-family='system-ui' font-weight='700'%3EP%3C/text%3E%3C/svg%3E">
 <style>
@@ -69,6 +69,8 @@ section { margin: 4.5rem 0; }
 .step p, .card p { margin: 0; color: var(--muted); font-size: .95rem; }
 .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
 @media (max-width: 640px) { .cards { grid-template-columns: 1fr; } header nav a:not(:last-child) { display: none; } }
+a.card { color: inherit; text-decoration: none; }
+a.card:hover { border-color: var(--accent); }
 .card .icon { font-size: 1.5rem; margin-bottom: .4rem; }
 .stage .caption { text-align: center; color: var(--muted); font-size: .88rem; margin: 1.1rem 0 0; }
 .scopes { max-width: 34rem; margin: 0 auto; border-collapse: collapse; width: 100%; }
@@ -89,6 +91,9 @@ pre { background: var(--card); border: 1px solid var(--border); border-radius: 1
 .faq details { border-bottom: 1px solid var(--border); padding: .9rem 0; }
 .faq summary { cursor: pointer; font-weight: 600; }
 .faq p { color: var(--muted); margin: .5rem 0 0; }
+.layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem; }
+.layers .card .who { color: var(--accent); font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: .3rem; }
+.vision-close { text-align: center; max-width: 36rem; margin: 1.8rem auto 0; }
 footer { border-top: 1px solid var(--border); margin-top: 4rem; padding-top: 1.5rem; color: var(--muted); font-size: .88rem; text-align: center; }
 footer a { color: var(--muted); }
 </style>
@@ -97,18 +102,29 @@ footer a { color: var(--muted); }
 <main>
   <header>
     <a class="brand" href="/"><span class="logo">P</span>Pressto</a>
-    <nav><a href="#how">How it works</a><a href="#get">Get it</a><a href="#faq">FAQ</a><a href="https://github.com/nillebco/pressto">GitHub</a></nav>
+    <nav><a href="#vision">Vision</a><a href="#how">How it works</a><a href="#get">Get it</a><a href="#faq">FAQ</a><a href="#lab">Lab</a><a href="https://github.com/nillebco/pressto">GitHub</a></nav>
   </header>
 
   <div class="hero">
-    <h1>Press any button<br>on your Mac <em>by name</em>.</h1>
-    <p class="lead">Press <kbd>⇧⌘H</kbd>, type a few letters of what you want — a button, a menu item, a browser tab — and press <kbd>↵</kbd>. It works in any app, with no mouse.</p>
+    <h1>Put the mouse away.<br>Your Mac runs <em>on the keyboard</em>.</h1>
+    <p class="lead">Pressto makes the keyboard your only input. Press any button, menu item or tab on screen by typing a few letters of its name, and point at everything else with hints and a keyboard grid — in any app.</p>
     <div class="cta">
       <a class="btn primary" href="#get">Get Pressto</a>
       <a class="btn ghost" href="https://github.com/nillebco/pressto">Source on GitHub</a>
     </div>
     <p class="note">Free and open source, for macOS 12 and later. Signed, notarized, one download.</p>
   </div>
+
+  <section id="vision" style="margin-top:1.5rem">
+    <h2>Three layers, no mouse</h2>
+    <p class="section-lead">Pressto deliberately controls only what is on your screen right now: the controls an app describes to macOS for VoiceOver. Paired with a launcher for what isn't on screen, it covers everything you used to reach for the mouse to do.</p>
+    <div class="layers">
+      <div class="card"><div class="who">Launcher</div><h3>What isn't on screen</h3><p>Opening an app, a file, a setting or a command belongs to a launcher like <a href="https://www.raycast.com">Raycast</a> or <a href="https://redcast.io">Redcast</a>. It gets you to the right window.</p></div>
+      <div class="card"><div class="who">Pressto palette</div><h3>What's on screen, by name</h3><p>Once you're there, <kbd>⇧⌘H</kbd> presses any visible button, menu item or tab by typing a few letters of its name.</p></div>
+      <div class="card"><div class="who">Scoot layers</div><h3>What has no name</h3><p>Icons without a label, clickable cards, canvas apps: hint labels (<kbd>⇧⌘J</kbd>), the keyboard grid (<kbd>⇧⌘K</kbd>) and the free cursor (<kbd>⇧⌘L</kbd>) point at anything.</p></div>
+    </div>
+    <p class="vision-close">Launcher to get there, palette to press what has a name, Scoot for the rest. Your hands stay on the keyboard.</p>
+  </section>
 
   <div class="stage" aria-label="Example: typing cplmrg finds the Complete merge button">
     <div class="window-dots"><i></i><i></i><i></i></div>
@@ -163,6 +179,7 @@ footer a { color: var(--muted); }
       <li><b>Apps with poor accessibility.</b> Games, some cross-platform toolkits and canvas-drawn apps describe little or nothing to macOS. The grid (<kbd>⇧⌘K</kbd>) and free cursor (<kbd>⇧⌘L</kbd>) still work there.</li>
       <li><b>Things off screen.</b> Only what is visible in the front window is listed, so scroll first. Browser tabs are the exception: the whole tab list is searchable.</li>
       <li><b>Typos.</b> The search forgives missing letters, not wrong ones: <kbd>mrege</kbd> won't find <i>Merge</i>.</li>
+    </ul>
   </section>
 
   <section id="get">
@@ -189,6 +206,16 @@ scripts/dev</pre>
           <li>Optionally, move or link <code>.build/Build/Products/Debug/Pressto.app</code> into <i>Applications</i> so Spotlight and launchers find it.</li>
         </ol>
       </details>
+    </div>
+  </section>
+
+  <section id="lab">
+    <h2>From the same lab</h2>
+    <p class="section-lead">Pressto is one of the <a href="https://labs.nilleb.co">nillebco labs</a> experiments in taking friction out of using a computer.</p>
+    <div class="layers">
+      <a class="card" href="https://labs.nilleb.co/pagecast.html"><div class="icon">⌨️</div><h3>Pagecast</h3><p>The same idea inside the browser: press <kbd>⌥.</kbd> on any page and fuzzy-search its buttons, links and fields, your tabs and site commands.</p></a>
+      <a class="card" href="https://github.com/nillebco/tessera"><div class="icon">🪟</div><h3>tessera</h3><p>A tiling window manager for macOS in Rust, built on the real Mission Control Spaces. In progress.</p></a>
+      <a class="card" href="https://github.com/nilleb/raycast-extensions/tree/ext/window-switcher-current-screen"><div class="icon">🔎</div><h3>Window Switcher</h3><p>A Raycast extension that lists the windows on the screen under your cursor, across Spaces, and switches to the one you pick.</p></a>
     </div>
   </section>
 
