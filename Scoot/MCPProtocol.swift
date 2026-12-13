@@ -34,6 +34,17 @@ struct MCPServer {
 
     static let protocolVersion = "2025-06-18"
 
+    /// Versions whose semantics this server implements. A client asking for
+    /// another one is offered ours, as MCP's version negotiation requires.
+    static let supportedProtocolVersions: Set<String> = [protocolVersion]
+
+    static func negotiatedVersion(_ requested: String?) -> String {
+        guard let requested, supportedProtocolVersions.contains(requested) else {
+            return protocolVersion
+        }
+        return requested
+    }
+
     var name = "pressto"
 
     var version = "0"
@@ -77,7 +88,7 @@ struct MCPServer {
 
         case "initialize":
             return result([
-                "protocolVersion": (params["protocolVersion"] as? String) ?? Self.protocolVersion,
+                "protocolVersion": Self.negotiatedVersion(params["protocolVersion"] as? String),
                 "capabilities": ["tools": [String: Any]()],
                 "serverInfo": ["name": name, "version": version],
                 "instructions": "Pressto sees and presses the controls of the frontmost Mac app by name. Call list_elements first, then press, set_text or point_at with its snapshot_id and an element id.",

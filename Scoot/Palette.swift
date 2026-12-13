@@ -46,7 +46,7 @@ struct PaletteItem {
 
     /// The element's frame in Cocoa screen coordinates, when it has one: the
     /// fallback click target for elements that do not support `AXPress`.
-    let frame: CGRect?
+    var frame: CGRect?
 
     /// What a command does; nil for controls and menu items.
     var run: (() -> Void)? = nil

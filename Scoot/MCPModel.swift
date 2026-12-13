@@ -27,7 +27,15 @@ struct MCPElementInfo: Equatable {
 
     var enabled: Bool = true
 
+    /// Set when the app answered the subrole query with an error (not just
+    /// "none"): a text input then counts as secure, since a password field
+    /// is only told apart by its subrole.
+    var subroleUnreadable = false
+
     static let secureTextField = "AXSecureTextField"
+
+    /// Roles a password can live in.
+    static let textInputRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
 
     static let maximumValueLength = 200
 
@@ -35,6 +43,16 @@ struct MCPElementInfo: Equatable {
     /// some web engines as the role itself.
     var isSecure: Bool {
         subrole == Self.secureTextField || role == Self.secureTextField
+            || (subroleUnreadable && Self.textInputRoles.contains(role))
+    }
+
+    /// The frame to act on: the one read just now when there is one, else the
+    /// snapshot's (the window may have moved since `list_elements`).
+    static func currentFrame(live: CGRect?, snapshot: CGRect?) -> CGRect? {
+        if let live, !live.isEmpty {
+            return live
+        }
+        return snapshot
     }
 
     /// The JSON an agent receives. A secure field never carries its value.
@@ -72,7 +90,9 @@ struct MCPElementInfo: Equatable {
 /// The last few `list_elements` walks, so ids can be pressed afterwards.
 ///
 /// An id is an index into its own snapshot; older snapshots are evicted
-/// first, and asking for one then is an error rather than a guess.
+/// first, and asking for one then is an error rather than a guess. Snapshot
+/// ids never repeat, not even across `removeAll`, so an id an agent cached
+/// before MCP was switched off and on is unknown rather than remapped.
 struct MCPSnapshotStore<Handle> {
 
     let capacity: Int
@@ -93,6 +113,11 @@ struct MCPSnapshotStore<Handle> {
             snapshots.removeFirst(snapshots.count - capacity)
         }
         return id
+    }
+
+    /// Forgets every snapshot but keeps counting, so old ids stay unknown.
+    mutating func removeAll() {
+        snapshots.removeAll()
     }
 
     func handle(snapshot: Int, id: Int) throws -> Handle {

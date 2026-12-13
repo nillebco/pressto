@@ -63,6 +63,7 @@
 		E5F0A1052B1A00010000F001 /* MCPModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F0A1042B1A00010000F001 /* MCPModel.swift */; };
 		E5F0A1062B1A00010000F001 /* MCPModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F0A1042B1A00010000F001 /* MCPModel.swift */; };
 		E5F0A1082B1A00010000F001 /* MCPSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F0A1072B1A00010000F001 /* MCPSocket.swift */; };
+		E5F0A1F12B1A00010000F001 /* MCPSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F0A1072B1A00010000F001 /* MCPSocket.swift */; };
 		E5F0A10A2B1A00010000F001 /* MCPController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F0A1092B1A00010000F001 /* MCPController.swift */; };
 		E5F0A10C2B1A00010000F001 /* MCPRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F0A10B2B1A00010000F001 /* MCPRelay.swift */; };
 		E5F0A10E2B1A00010000F001 /* MCPTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F0A10D2B1A00010000F001 /* MCPTests.swift */; };
@@ -570,6 +571,7 @@
 				E5F0A06A2B1A00010000F001 /* PaletteCommandRowTests.swift in Sources */,
 				E5F0A1032B1A00010000F001 /* MCPProtocol.swift in Sources */,
 				E5F0A1062B1A00010000F001 /* MCPModel.swift in Sources */,
+				E5F0A1F12B1A00010000F001 /* MCPSocket.swift in Sources */,
 				E5F0A10E2B1A00010000F001 /* MCPTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -67,12 +67,29 @@ enum MCPSocket {
             return .error("Lost the connection to Pressto while sending the request.")
         }
 
-        var reader = LineReader(fd: fd)
+        var reader = LineReader(fd: fd, maximumLineLength: maximumResponseLength)
         guard let line = reader.next() else {
-            return .error("Pressto did not answer in time (\(Int(timeout)) s).")
+            return .error(failure(reader.end, timeout: timeout))
         }
         return decodeResponse(line)
     }
+
+    /// What the agent reads when no answer line arrived.
+    static func failure(_ end: LineReader.End?, timeout: TimeInterval) -> String {
+        switch end {
+        case .timedOut:
+            return "Pressto did not answer in time (\(Int(timeout)) s)."
+        case .tooLong:
+            return "Pressto's answer was too large for the relay."
+        case .closed, .failed, .none:
+            return "Pressto closed the connection before answering (did it quit, or was MCP switched off?)."
+        }
+    }
+
+    /// Bounds a request line on the app side and an answer on the relay side,
+    /// so a stray client cannot grow a buffer without end.
+    static let maximumRequestLength = 1 << 20
+    static let maximumResponseLength = 16 << 20
 
     // MARK: POSIX helpers
 
@@ -133,29 +150,59 @@ enum MCPSocket {
     /// Newline-delimited reads from a socket.
     struct LineReader {
 
+        /// Why `next()` returned nil.
+        enum End: Equatable {
+            case closed
+            case timedOut
+            case tooLong
+            case failed(Int32)
+        }
+
         let fd: Int32
+
+        let maximumLineLength: Int
+
+        private(set) var end: End?
 
         private var buffer = Data()
 
-        init(fd: Int32) {
+        init(fd: Int32, maximumLineLength: Int = MCPSocket.maximumRequestLength) {
             self.fd = fd
+            self.maximumLineLength = maximumLineLength
         }
 
         /// The next line without its newline, or nil at end of stream,
-        /// timeout or error.
+        /// timeout, error or past `maximumLineLength` (see `end`).
         mutating func next() -> Data? {
+            guard end == nil else {
+                return nil
+            }
             while true {
                 if let newline = buffer.firstIndex(of: 0x0A) {
                     let line = buffer[buffer.startIndex..<newline]
                     buffer.removeSubrange(buffer.startIndex...newline)
+                    guard line.count <= maximumLineLength else {
+                        end = .tooLong
+                        return nil
+                    }
                     return Data(line)
+                }
+                guard buffer.count <= maximumLineLength else {
+                    end = .tooLong
+                    return nil
                 }
                 var chunk = [UInt8](repeating: 0, count: 64 * 1024)
                 let count = read(fd, &chunk, chunk.count)
-                if count < 0 && errno == EINTR {
-                    continue
+                if count < 0 {
+                    let error = errno
+                    if error == EINTR {
+                        continue
+                    }
+                    end = (error == EAGAIN || error == EWOULDBLOCK) ? .timedOut : .failed(error)
+                    return nil
                 }
                 guard count > 0 else {
+                    end = .closed
                     return nil
                 }
                 buffer.append(contentsOf: chunk[0..<count])
@@ -176,8 +223,17 @@ final class MCPSocketServer: @unchecked Sendable {
 
     private var listener: Int32 = -1
 
-    init(path: String = MCPSocket.path, handler: @escaping @Sendable (Data) -> MCPToolResult) {
+    /// Open connections, shut down on `stop()`.
+    private var clients: Set<Int32> = []
+
+    /// Agents run one relay each; more than this at once is a runaway client.
+    let maximumConnections: Int
+
+    init(path: String = MCPSocket.path,
+         maximumConnections: Int = 8,
+         handler: @escaping @Sendable (Data) -> MCPToolResult) {
         self.path = path
+        self.maximumConnections = maximumConnections
         self.handler = handler
     }
 
@@ -194,10 +250,10 @@ final class MCPSocketServer: @unchecked Sendable {
             throw MCPError(message: "socket() failed: \(String(cString: strerror(errno)))")
         }
 
-        // Owner-only from the moment the file exists.
-        let previousMask = umask(0o177)
+        // Owner-only before anyone can connect: a connect() before listen()
+        // is refused, so chmod in between leaves no usable window (and the
+        // directory is 0700 anyway). No process-wide umask flip.
         let bound = MCPSocket.withAddress(path) { bind(fd, $0, $1) == 0 } ?? false
-        umask(previousMask)
 
         guard bound, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
             let reason = String(cString: strerror(errno))
@@ -215,12 +271,12 @@ final class MCPSocketServer: @unchecked Sendable {
         thread.start()
     }
 
-    /// Closes the socket and removes its file.
+    /// Closes the socket, removes its file and hangs up on open connections.
     func stop() {
-        let fd: Int32 = locked {
+        let (fd, open): (Int32, Set<Int32>) = locked {
             let fd = listener
             listener = -1
-            return fd
+            return (fd, clients)
         }
         guard fd >= 0 else {
             return
@@ -228,6 +284,15 @@ final class MCPSocketServer: @unchecked Sendable {
         shutdown(fd, SHUT_RDWR)
         close(fd)
         unlink(path)
+        // Shut down, not close: each connection thread closes its own fd, so
+        // the number cannot be reused under it.
+        for client in open {
+            shutdown(client, SHUT_RDWR)
+        }
+    }
+
+    var connectionCount: Int {
+        locked { clients.count }
     }
 
     /// `NSLock.withLock` needs macOS 13; the app still runs on 12.
@@ -251,8 +316,22 @@ final class MCPSocketServer: @unchecked Sendable {
                 break
             }
             MCPSocket.configure(client)
+            let admitted: Bool = locked {
+                guard listener >= 0, clients.count < maximumConnections else {
+                    return false
+                }
+                clients.insert(client)
+                return true
+            }
+            guard admitted else {
+                close(client)
+                continue
+            }
             let thread = Thread { [weak self] in
-                self?.serve(client)
+                if let self {
+                    self.serve(client)
+                    self.locked { _ = self.clients.remove(client) }
+                }
                 close(client)
             }
             thread.name = "Pressto MCP connection"

@@ -65,7 +65,9 @@ final class MCPController {
         }
         server.stop()
         self.server = nil
-        snapshots = MCPSnapshotStore<Target>(capacity: 5)
+        // Keep the id counter: an id cached before the toggle must not
+        // resolve against a new snapshot.
+        snapshots.removeAll()
         OSLog.main.log("MCP: stopped")
     }
 
@@ -164,7 +166,12 @@ final class MCPController {
             await activate(target.app)
         }
 
-        guard await PaletteSource.perform(target.item) else {
+        // The click fallback aims at the frame: re-read it, the window may
+        // have moved since the snapshot.
+        var item = target.item
+        item.frame = MCPElementInfo.currentFrame(live: liveFrame(element), snapshot: item.frame)
+
+        guard await PaletteSource.perform(item) else {
             throw MCPError(message: "Could not press “\(target.info.label)”: it offers no press action and has no frame to click.")
         }
 
@@ -211,8 +218,7 @@ final class MCPController {
         let element = try alive(target)
 
         // Re-read the frame: the window may have moved since the snapshot.
-        let current: CGRect? = try? element.attribute(.frame)
-        guard let frame = current?.convertToCocoa() ?? target.info.frame, !frame.isEmpty else {
+        guard let frame = MCPElementInfo.currentFrame(live: liveFrame(element), snapshot: target.info.frame), !frame.isEmpty else {
             throw MCPError(message: "“\(target.info.label)” has no frame on screen to point at.")
         }
 
@@ -242,6 +248,26 @@ final class MCPController {
             throw MCPError(message: "“\(target.info.label)” is no longer on screen; call list_elements again.")
         }
         return element
+    }
+
+    /// The element's frame now, in Cocoa coordinates.
+    private func liveFrame(_ element: UIElement) -> CGRect? {
+        let current: CGRect? = try? element.attribute(.frame)
+        return current?.convertToCocoa()
+    }
+
+    /// The subrole, and whether the app failed to answer (as opposed to the
+    /// element simply having none).
+    private func subrole(of element: UIElement?) -> (value: String?, unreadable: Bool) {
+        guard let element else {
+            return (nil, false)
+        }
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(element.element, kAXSubroleAttribute as CFString, &value) {
+        case .success: return (value as? String, false)
+        case .noValue, .attributeUnsupported: return (nil, false)
+        default: return (nil, true)
+        }
     }
 
     private func application(named name: String?) throws -> NSRunningApplication {
@@ -279,13 +305,15 @@ final class MCPController {
         if let element = item.element, let value: Bool = try? element.attribute(.enabled) {
             enabled = value
         }
+        let read = subrole(of: item.element)
         var info = MCPElementInfo(
             role: item.role,
-            subrole: item.element?.string(.subrole),
+            subrole: read.value,
             label: item.label,
             context: item.context,
             frame: item.frame,
-            enabled: enabled
+            enabled: enabled,
+            subroleUnreadable: read.unreadable
         )
         // Never read a secure field's value, not even to drop it later.
         if !info.isSecure, item.kind != .menuItem {

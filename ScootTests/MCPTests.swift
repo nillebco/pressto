@@ -24,12 +24,12 @@ final class MCPTests: XCTestCase {
     }
 
     func testInitializeAnswersWithServerInfoAndToolsCapability() throws {
-        let response = try decode(server().handle(line: #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#))
+        let response = try decode(server().handle(line: #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#))
 
         XCTAssertEqual(response["jsonrpc"] as? String, "2.0")
         XCTAssertEqual(response["id"] as? Int, 1)
         let result = try XCTUnwrap(response["result"] as? [String: Any])
-        XCTAssertEqual(result["protocolVersion"] as? String, "2025-03-26")
+        XCTAssertEqual(result["protocolVersion"] as? String, "2025-06-18")
         XCTAssertNotNil((result["capabilities"] as? [String: Any])?["tools"])
         let info = try XCTUnwrap(result["serverInfo"] as? [String: Any])
         XCTAssertEqual(info["name"] as? String, "pressto")
@@ -40,6 +40,15 @@ final class MCPTests: XCTestCase {
         let response = try decode(server().handle(line: #"{"jsonrpc":"2.0","id":"a","method":"initialize"}"#))
         XCTAssertEqual(response["id"] as? String, "a")
         XCTAssertEqual((response["result"] as? [String: Any])?["protocolVersion"] as? String, MCPServer.protocolVersion)
+    }
+
+    func testUnsupportedProtocolVersionIsAnsweredWithOurs() throws {
+        for requested in ["2024-11-05", "2025-03-26", "1999-01-01"] {
+            let response = try decode(server().handle(line: #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"\#(requested)"}}"#))
+            XCTAssertEqual((response["result"] as? [String: Any])?["protocolVersion"] as? String, MCPServer.protocolVersion,
+                           "\(requested) is not implemented, so it must not be echoed")
+        }
+        XCTAssertEqual(MCPServer.negotiatedVersion(nil), MCPServer.protocolVersion)
     }
 
     func testToolsListNamesTheFourTools() throws {
@@ -147,7 +156,48 @@ final class MCPTests: XCTestCase {
         XCTAssertThrowsError(try store.handle(snapshot: snapshot + 1, id: 0))
     }
 
+    func testSnapshotIdsNeverRepeatAfterRemoveAll() throws {
+        // MCP switched off and on: an agent's cached snapshot 1 must be
+        // unknown, not remapped onto the next walk.
+        var store = MCPSnapshotStore<String>()
+        let before = store.insert(["Cancel"])
+
+        store.removeAll()
+        XCTAssertTrue(store.snapshots.isEmpty)
+        XCTAssertThrowsError(try store.handle(snapshot: before, id: 0))
+
+        let after = store.insert(["Delete everything"])
+        XCTAssertNotEqual(after, before)
+        XCTAssertThrowsError(try store.handle(snapshot: before, id: 0))
+        XCTAssertEqual(try store.handle(snapshot: after, id: 0), "Delete everything")
+    }
+
+    // MARK: Frames
+
+    func testActionUsesTheLiveFrameOverTheSnapshot() {
+        let snapshot = CGRect(x: 10, y: 10, width: 80, height: 24)
+        let moved = CGRect(x: 400, y: 300, width: 80, height: 24)
+
+        XCTAssertEqual(MCPElementInfo.currentFrame(live: moved, snapshot: snapshot), moved)
+        XCTAssertEqual(MCPElementInfo.currentFrame(live: nil, snapshot: snapshot), snapshot, "fall back when the re-read fails")
+        XCTAssertEqual(MCPElementInfo.currentFrame(live: .zero, snapshot: snapshot), snapshot, "an empty frame is no frame")
+        XCTAssertNil(MCPElementInfo.currentFrame(live: nil, snapshot: nil))
+    }
+
     // MARK: Query resolution
+
+    func testAmbiguousCandidatesAreCapped() {
+        let labels = Array(repeating: "Delete", count: 30)
+        guard case .ambiguous(let capped) = MCPQuery.resolve(labels, query: "delete", maximumCandidates: 4, text: { $0 }) else {
+            return XCTFail("equal labels are ambiguous")
+        }
+        XCTAssertEqual(capped.count, 4)
+
+        guard case .ambiguous(let tied) = MCPQuery.resolve(["Open", "Options", "Opera"], query: "op", maximumCandidates: 2, text: { $0 }) else {
+            return XCTFail("a score tie is ambiguous")
+        }
+        XCTAssertEqual(tied.count, 2)
+    }
 
     func testTiedQueryReturnsCandidates() {
         let labels = ["Delete", "Delete", "Archive"]
@@ -206,6 +256,15 @@ final class MCPTests: XCTestCase {
         XCTAssertNil(field.json(id: 0)["value"])
     }
 
+    func testUnreadableSubroleOnATextInputIsTreatedAsSecure() {
+        let field = MCPElementInfo(role: "AXTextField", label: "Password", value: "hunter2", subroleUnreadable: true)
+        XCTAssertTrue(field.isSecure)
+        XCTAssertNil(field.json(id: 0)["value"])
+
+        let button = MCPElementInfo(role: "AXButton", label: "OK", subroleUnreadable: true)
+        XCTAssertFalse(button.isSecure, "only text inputs hold passwords")
+    }
+
     func testPlainFieldValueIsTruncated() {
         let long = String(repeating: "a", count: MCPElementInfo.maximumValueLength + 50)
         let json = MCPElementInfo(role: "AXTextArea", label: "Notes", value: long).json(id: 3)
@@ -235,5 +294,159 @@ final class MCPTests: XCTestCase {
         XCTAssertNil(MCPArguments.int("seven"))
         XCTAssertNil(MCPArguments.string("   "))
         XCTAssertEqual(MCPArguments.string(" Save "), "Save")
+    }
+
+    // MARK: Socket messages and framing
+
+    func testRequestAndResponseRoundTrip() throws {
+        let request = try XCTUnwrap(MCPSocket.encodeRequest(tool: "press", arguments: ["id": 2, "query": "Save"]))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: request) as? [String: Any])
+        XCTAssertEqual(object["tool"] as? String, "press")
+        XCTAssertEqual((object["arguments"] as? [String: Any])?["query"] as? String, "Save")
+        XCTAssertFalse(request.contains(0x0A), "one line per request")
+
+        XCTAssertNil(MCPSocket.encodeRequest(tool: "press", arguments: ["bad": Date()]))
+
+        for result in [MCPToolResult(text: "ok\nsecond line"), .error("nope")] {
+            let encoded = MCPSocket.encodeResponse(result)
+            XCTAssertFalse(encoded.contains(0x0A), "newlines in the text are escaped")
+            XCTAssertEqual(MCPSocket.decodeResponse(encoded), result)
+        }
+    }
+
+    func testUnreadableResponseIsAnError() {
+        XCTAssertTrue(MCPSocket.decodeResponse(Data("garbage".utf8)).isError)
+        XCTAssertTrue(MCPSocket.decodeResponse(Data(#"{"isError":false}"#.utf8)).isError)
+        XCTAssertEqual(MCPSocket.decodeResponse(Data(#"{"text":"hi"}"#.utf8)), MCPToolResult(text: "hi"))
+    }
+
+    private func socketPair() throws -> (Int32, Int32) {
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        let (a, b) = (fds[0], fds[1])
+        MCPSocket.configure(a)
+        MCPSocket.configure(b)
+        addTeardownBlock {
+            close(a)
+            close(b)
+        }
+        return (a, b)
+    }
+
+    func testLineReaderJoinsPartialWritesAndSplitsLines() throws {
+        let (reader, writer) = try socketPair()
+        var lines = MCPSocket.LineReader(fd: reader)
+
+        XCTAssertTrue(MCPSocket.writeAll(writer, Data("hel".utf8)))
+        XCTAssertTrue(MCPSocket.writeAll(writer, Data("lo\nwor".utf8)))
+        XCTAssertTrue(MCPSocket.writeAll(writer, Data("ld\n".utf8)))
+
+        XCTAssertEqual(lines.next(), Data("hello".utf8))
+        XCTAssertEqual(lines.next(), Data("world".utf8))
+    }
+
+    func testLineReaderReadsALineLargerThanOneChunk() throws {
+        let (reader, writer) = try socketPair()
+        let big = Data(repeating: UInt8(ascii: "x"), count: 300_000)
+
+        let sender = Thread {
+            _ = MCPSocket.writeAll(writer, big + Data([0x0A]))
+        }
+        sender.start()
+
+        var lines = MCPSocket.LineReader(fd: reader, maximumLineLength: MCPSocket.maximumResponseLength)
+        XCTAssertEqual(lines.next()?.count, big.count)
+    }
+
+    func testLineReaderReportsDisconnect() throws {
+        let (reader, writer) = try socketPair()
+        var lines = MCPSocket.LineReader(fd: reader)
+
+        XCTAssertTrue(MCPSocket.writeAll(writer, Data("unfinished".utf8)))
+        shutdown(writer, SHUT_WR)
+
+        XCTAssertNil(lines.next())
+        XCTAssertEqual(lines.end, .closed)
+        XCTAssertTrue(MCPSocket.failure(lines.end, timeout: 30).contains("closed the connection"))
+    }
+
+    func testLineReaderReportsTimeout() throws {
+        let (reader, _) = try socketPair()
+        var timeout = timeval(tv_sec: 0, tv_usec: 100_000)
+        setsockopt(reader, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var lines = MCPSocket.LineReader(fd: reader)
+
+        XCTAssertNil(lines.next())
+        XCTAssertEqual(lines.end, .timedOut)
+        XCTAssertTrue(MCPSocket.failure(lines.end, timeout: 30).contains("in time"))
+    }
+
+    func testLineReaderDropsAnOverlongLine() throws {
+        let (reader, writer) = try socketPair()
+        var lines = MCPSocket.LineReader(fd: reader, maximumLineLength: 16)
+
+        XCTAssertTrue(MCPSocket.writeAll(writer, Data(repeating: UInt8(ascii: "a"), count: 64)))
+
+        XCTAssertNil(lines.next())
+        XCTAssertEqual(lines.end, .tooLong)
+        XCTAssertNil(lines.next(), "a reader that gave up stays done")
+    }
+
+    // MARK: Socket server
+
+    private func temporarySocketPath() -> String {
+        let path = "/tmp/pressto-test-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+        addTeardownBlock { unlink(path) }
+        return path
+    }
+
+    private func connectClient(to path: String) throws -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        MCPSocket.configure(fd, timeout: 5)
+        let connected = MCPSocket.withAddress(path) { connect(fd, $0, $1) == 0 } ?? false
+        XCTAssertTrue(connected, "connect to \(path)")
+        addTeardownBlock { close(fd) }
+        return fd
+    }
+
+    func testServerAnswersAndHangsUpOnStop() throws {
+        let path = temporarySocketPath()
+        let server = MCPSocketServer(path: path) { _ in MCPToolResult(text: "pong") }
+        try server.start()
+
+        var mode = stat()
+        XCTAssertEqual(stat(path, &mode), 0)
+        XCTAssertEqual(mode.st_mode & 0o777, 0o600)
+
+        let client = try connectClient(to: path)
+        var lines = MCPSocket.LineReader(fd: client)
+        XCTAssertTrue(MCPSocket.writeAll(client, Data("{}\n".utf8)))
+        XCTAssertEqual(lines.next().map(MCPSocket.decodeResponse), MCPToolResult(text: "pong"))
+
+        server.stop()
+
+        XCTAssertNil(lines.next(), "stop() hangs up on an idle client")
+        XCTAssertEqual(lines.end, .closed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+
+    func testServerRefusesConnectionsPastTheCap() throws {
+        let path = temporarySocketPath()
+        let server = MCPSocketServer(path: path, maximumConnections: 1) { _ in MCPToolResult(text: "pong") }
+        try server.start()
+        defer { server.stop() }
+
+        let first = try connectClient(to: path)
+        var firstLines = MCPSocket.LineReader(fd: first)
+        XCTAssertTrue(MCPSocket.writeAll(first, Data("{}\n".utf8)))
+        XCTAssertNotNil(firstLines.next(), "the first connection is served")
+
+        let second = try connectClient(to: path)
+        var secondLines = MCPSocket.LineReader(fd: second)
+        _ = MCPSocket.writeAll(second, Data("{}\n".utf8))
+        XCTAssertNil(secondLines.next(), "past the cap the server hangs up")
+        XCTAssertNotEqual(secondLines.end, .timedOut)
+        XCTAssertEqual(server.connectionCount, 1)
     }
 }
