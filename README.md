@@ -276,6 +276,27 @@ On MacOS 12, click the lock in the bottom left corner to unlock this preference 
 
 If you encounter any problems, feel free to [file an issue][scoot-issues].
 
+## MCP
+
+Agents (Claude Code, voice assistants, …) can see and press the GUI by name through [MCP](https://modelcontextprotocol.io). It is **off by default**: turn on _Settings › Agents › “Allow agents to control the GUI (MCP)”_. While it is off, no socket exists.
+
+The running Pressto.app does all accessibility work (the Accessibility grant belongs to it) and listens on an owner-only Unix socket at `~/Library/Application Support/Pressto/mcp.sock`. The same binary, started with `--mcp`, is the stdio MCP server an agent launches: it starts no UI and forwards each tool call to the app. Register it with Claude Code:
+
+```sh
+claude mcp add pressto -- "/Applications/Pressto.app/Contents/MacOS/Pressto" --mcp
+```
+
+A dev build lives elsewhere: point the command at `.build/Build/Products/Debug/Pressto.app/Contents/MacOS/Pressto` instead (the running app must be that same build, with its own Accessibility grant).
+
+Tools:
+
+- `list_elements { app?, query?, limit? = 50 }` — the named controls and menu items of the frontmost (or named) app's focused window, the same walk as the palette; returns a `snapshot_id` and elements `{ id, role, label, context, value, frame, enabled }`. Ids are only valid within their snapshot; the last five are kept.
+- `press { snapshot_id, id }` or `press { query, app? }` — `AXPress`, falling back to a click after activating the app. A query that several elements match equally returns the candidates instead of pressing.
+- `set_text { snapshot_id, id, text }` — sets the text of a field; an error if it cannot be set.
+- `point_at { snapshot_id, id }` — draws the pointer ring around the element, so a voice agent can ask “this one?” before pressing.
+
+Each call is logged (tool, app, element). Values of password fields are never returned, and the text given to `set_text` is never logged. If Pressto is not running or MCP is off, tool calls answer “Pressto isn't running or MCP is off in its Settings.”
+
 ## Demos
 
 ### Element-based Navigation

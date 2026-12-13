@@ -21,6 +21,7 @@ class UserSettings {
             static let elementViewOverallContrast = "ElementViewOverallContrast"
             static let gridViewFontSize = "GridViewFontSize"
             static let elementViewFontSize = "ElementViewFontSize"
+            static let mcpEnabled = "MCPEnabled"
         }
 
         struct DefaultValues {

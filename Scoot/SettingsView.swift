@@ -49,11 +49,16 @@ struct SettingsView: View {
     @AppStorage(UserSettings.Constants.Names.elementViewFontSize)
     var elementViewFontSize = UserSettings.Constants.DefaultValues.elementViewFontSize
 
+    /// Off by default: agents get the GUI only after an explicit opt-in.
+    @AppStorage(UserSettings.Constants.Names.mcpEnabled)
+    var mcpEnabled = false
+
     // MARK: User Interface
 
     private enum Tabs: Hashable {
         case keybindings
         case presentation
+        case agents
     }
 
     var body: some View {
@@ -77,6 +82,11 @@ struct SettingsView: View {
                     Label("Presentation", systemImage: "scribble.variable")
                 }
                 .tag(Tabs.presentation)
+            AgentsSettingsView(mcpEnabled: $mcpEnabled)
+                .tabItem {
+                    Label("Agents", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                .tag(Tabs.agents)
         }
         .padding(20)
         .frame(width: 460)
@@ -247,6 +257,30 @@ struct PresentationSettingsView: View {
         elementViewFontSize = UserSettings.Constants.DefaultValues.elementViewFontSize
     }
 
+}
+
+struct AgentsSettingsView: View {
+
+    @Binding var mcpEnabled: Bool
+
+    var body: some View {
+        Form {
+            Toggle("Allow agents to control the GUI (MCP)", isOn: $mcpEnabled)
+            Text("Agents connected through `Pressto --mcp` can list, press and type into the controls of the frontmost app. Off, no socket exists. Passwords are never read back.")
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(MCPSocket.path)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .foregroundColor(.secondary)
+        }
+        .onChange(of: mcpEnabled) { newValue in
+            OSLog.main.log("MCP \(newValue ? "enabled" : "disabled", privacy: .public) in Settings.")
+            MCPController.shared.synchronize()
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
 }
 
 struct PresentationSettingsView_Previews: PreviewProvider {

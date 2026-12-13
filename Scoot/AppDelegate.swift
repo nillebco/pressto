@@ -59,6 +59,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// element dump has a target even before Pressto was ever invoked.
     private var lastExternalApp: NSRunningApplication?
 
+    /// `Pressto --mcp` is the stdio relay an agent launches: it must never
+    /// start the UI, so it is handled before `NSApplicationMain`.
+    static func main() {
+        if CommandLine.arguments.dropFirst().contains(MCPRelay.flag) {
+            MCPRelay.run()
+        }
+        _ = NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv)
+    }
+
     func applicationDidFinishLaunching(_ aNotification: Notification) {
 
         OSLog.main.log("Pressto: applicationDidFinishLaunching")
@@ -121,6 +130,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Accessibility.enableEnhancedUserInterfaceForAllApps()
 
+        // Opens the agent socket only if the Settings toggle is on.
+        MCPController.shared.synchronize()
+
         GlobalKeybindings.synchronizeMenuBarItemsWithGlobalKeyboardShortcuts()
         GlobalKeybindings.registerGlobalKeyboardShortcuts()
 
@@ -155,6 +167,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // FIXME: Only remove `AXEnhancedUserInterface` attributes that Scoot
         // itself was responsible for adding.
         Accessibility.disableEnhancedUserInterfaceForAllApps()
+
+        MCPController.shared.stop()
     }
 
     func applicationWillBecomeActive(_ notification: Notification) {
