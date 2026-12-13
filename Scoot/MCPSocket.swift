@@ -273,10 +273,18 @@ final class MCPSocketServer: @unchecked Sendable {
 
     /// Closes the socket, removes its file and hangs up on open connections.
     func stop() {
-        let (fd, open): (Int32, Set<Int32>) = locked {
+        let fd: Int32 = locked {
             let fd = listener
             listener = -1
-            return (fd, clients)
+            // Shut down, not close, and under the lock: a connection thread
+            // closes its own fd only after removing it here, so every fd still
+            // in the set is open and cannot be a reused number.
+            if fd >= 0 {
+                for client in clients {
+                    shutdown(client, SHUT_RDWR)
+                }
+            }
+            return fd
         }
         guard fd >= 0 else {
             return
@@ -284,11 +292,6 @@ final class MCPSocketServer: @unchecked Sendable {
         shutdown(fd, SHUT_RDWR)
         close(fd)
         unlink(path)
-        // Shut down, not close: each connection thread closes its own fd, so
-        // the number cannot be reused under it.
-        for client in open {
-            shutdown(client, SHUT_RDWR)
-        }
     }
 
     var connectionCount: Int {
