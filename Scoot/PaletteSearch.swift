@@ -132,3 +132,17 @@ enum PaletteSearch {
         return ranked.isEmpty ? [] : [Section(group: nil, rows: Array(ranked))]
     }
 }
+
+extension PaletteSearch {
+
+    /// True if `text` reads as a time or a time range: "11:45 AM",
+    /// "8 – 10 PM", "9:30 – 10:30 AM", "14:00 – 15:30". A bare number is not
+    /// one (an hour ruler label, a day of the month).
+    static func isEventTime(_ text: String) -> Bool {
+        let part = #"\d{1,2}(:\d{2})?\s?([AaPp]\.?\s?[Mm]\.?)?"#
+        guard text.range(of: "^\(part)(\\s?[–—-]\\s?\(part))?$", options: .regularExpression) != nil else {
+            return false
+        }
+        return text.range(of: #"[AaPp]\.?\s?[Mm]|:\d{2}|[–—-]"#, options: .regularExpression) != nil
+    }
+}

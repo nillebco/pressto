@@ -165,6 +165,11 @@ struct Accessibility {
             return elements
         }
 
+        /// Raw frames of the calendar events already labelled: an event has
+        /// two time-like texts at most, and the page can be walked twice
+        /// (see `unlistedSubtrees`).
+        var eventFrames = [CGRect]()
+
         func traverse(node: UIElement) {
 
             guard let children: [UIElement] = try? node.arrayAttribute(.children) else {
@@ -219,6 +224,29 @@ struct Accessibility {
                                 screen: screen,
                                 frame: convertedFrame
                             ))
+                        case .staticText:
+                            // A calendar event exposes no control: label the
+                            // card its time text sits in (see `calendarEvent`).
+                            let value = ((try? child.attribute(.value) as String?) ?? "")
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard PaletteSearch.isEventTime(value),
+                                  let event = calendarEvent(forTimeText: child, time: value),
+                                  focusedWindowFrame.intersects(event.frame),
+                                  !eventFrames.contains(event.frame) else {
+                                break
+                            }
+                            eventFrames.append(event.frame)
+                            let eventFrame = event.frame.convertToCocoa()
+                            elements.append(Element(
+                                role: .group,
+                                subrole: nil,
+                                title: event.title,
+                                description: event.time,
+                                valueDescription: nil,
+                                enabled: true,
+                                screen: NSScreen.screens.first(where: { $0.frame.intersects(eventFrame) }) ?? screen,
+                                frame: eventFrame
+                            ))
                         default:
                             break
                         }
@@ -231,6 +259,10 @@ struct Accessibility {
         }
 
         traverse(node: focusedWindow)
+
+        for subtree in unlistedSubtrees(of: focusedWindow, in: app) {
+            traverse(node: subtree)
+        }
 
         #if DEBUG
         // Sample of what was collected, with frames: enough to tell browser
@@ -252,6 +284,111 @@ struct Accessibility {
         #endif
 
         return elements
+    }
+
+    /// Subtrees of `window` that a top-down walk cannot reach.
+    ///
+    /// Gecko (Zen, Firefox) sometimes leaves a container's `AXChildren` empty
+    /// after the page below it was swapped — seen with a Zen Glance preview over
+    /// a tab: the PR page held the focus, its ancestors all led up to the
+    /// window, yet the group above the tab panel listed no children. The focused
+    /// element still names its parents, so walk up from it and return the
+    /// topmost node its parent does not list. Empty when nothing is missing.
+    static func unlistedSubtrees(of window: UIElement, in app: Application) -> [UIElement] {
+
+        guard var node: UIElement = try? app.attribute(.focusedUIElement) else {
+            return []
+        }
+
+        var unlisted: UIElement?
+
+        for _ in 0..<64 {
+            guard node != window else {
+                return unlisted.map { [$0] } ?? []
+            }
+            guard let parent: UIElement = try? node.attribute(.parent), parent != node else {
+                return []
+            }
+            let children: [UIElement] = (try? parent.arrayAttribute(.children)) ?? []
+            if !children.contains(node) {
+                unlisted = node
+            }
+            node = parent
+        }
+
+        // Never reached the window: the focus is elsewhere (a sheet, another window).
+        return []
+    }
+
+    // MARK: - Calendar events
+
+    /// An event of a web calendar, drawn as text in a group that exposes no
+    /// action: Notion Calendar's cards are an `AXGroup` holding a title and a
+    /// time ("Aikido", "8 – 10 PM") and nothing that presses. A real click on
+    /// the card opens it.
+    struct CalendarEvent {
+        let element: UIElement
+        let title: String
+        let time: String
+        /// Raw accessibility (top-left origin) coordinates.
+        let frame: CGRect
+    }
+
+    /// The static texts below `node`, breadth-first, at most `depth` levels
+    /// down; nil once there are more than `limit` (a column, a whole page).
+    private static func texts(below node: UIElement, depth: Int, limit: Int) -> [String]? {
+        var texts = [String]()
+        var level: [UIElement] = [node]
+        for _ in 0..<depth {
+            var next = [UIElement]()
+            for element in level {
+                for child in (try? element.arrayAttribute(.children) as [UIElement]?) ?? [] {
+                    let role: String = (try? child.attribute(.role)) ?? ""
+                    if role == Role.staticText.rawValue {
+                        let value = ((try? child.attribute(.value) as String?) ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !value.isEmpty {
+                            texts.append(value)
+                            if texts.count > limit {
+                                return nil
+                            }
+                        }
+                    } else {
+                        next.append(child)
+                    }
+                }
+            }
+            level = next
+        }
+        return texts
+    }
+
+    /// The calendar event a time text belongs to: the outermost of its three
+    /// nearest ancestors whose text is still just that event's (a title and
+    /// the time, at most a couple of extra lines), and big enough to click.
+    /// Days scrolled out of view keep their events as 0–1 pt slivers; those
+    /// are dropped by the size check.
+    static func calendarEvent(forTimeText text: UIElement, time: String) -> CalendarEvent? {
+        var best: CalendarEvent?
+        var node = text
+        for _ in 0..<4 {
+            guard let parent: UIElement = try? node.attribute(.parent), parent != node else {
+                break
+            }
+            node = parent
+            guard let texts = texts(below: node, depth: 3, limit: 4), texts.contains(time),
+                  let title = texts.first(where: { !PaletteSearch.isEventTime($0) && $0.rangeOfCharacter(from: .letters) != nil }) else {
+                if best != nil {
+                    break
+                }
+                continue
+            }
+            guard let frame: CGRect = try? node.attribute(.frame), frame.width >= 20, frame.height >= 10 else {
+                continue
+            }
+            best = CalendarEvent(element: node, title: title, time: time, frame: frame)
+        }
+        return best
     }
 
     // MARK: - Diagnostics
@@ -347,6 +484,11 @@ struct Accessibility {
         }
 
         traverse(node: focusedWindow)
+
+        for subtree in unlistedSubtrees(of: focusedWindow, in: app) {
+            rows.append("# unlisted subtree (reached through the focused element's parents)")
+            traverse(node: subtree)
+        }
 
         lines.append(contentsOf: rows)
 
