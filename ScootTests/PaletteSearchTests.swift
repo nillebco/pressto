@@ -106,4 +106,14 @@ class PaletteSearchTests: XCTestCase {
         XCTAssertEqual(slug("https://example.com/premium"), "premium")
         XCTAssertNil(slug("https://example.com/"))
     }
+
+    func testEventTimeRecognisesCalendarTimes() {
+        for time in ["11:45 AM", "8 – 10 PM", "9:30 – 10:30 AM", "12 AM – 2 PM", "7 AM", "14:00 – 15:30", "5:40 – 6:10 PM"] {
+            XCTAssertTrue(PaletteSearch.isEventTime(time), time)
+        }
+        // Hour ruler labels, day numbers and the split "now" marker are not.
+        for text in ["7", "PM", "16", "2:", "07", "Aikido", "décembre", "Toute la journée"] {
+            XCTAssertFalse(PaletteSearch.isEventTime(text), text)
+        }
+    }
 }

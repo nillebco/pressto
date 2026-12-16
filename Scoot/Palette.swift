@@ -237,6 +237,10 @@ enum PaletteSource {
         // disabled buttons and press them with the mouse.
         var inDialog = false
 
+        /// Raw frames of the calendar events already offered (see
+        /// `Accessibility.calendarEvent`): the page can be walked twice.
+        var eventFrames = [CGRect]()
+
         func traverse(_ node: UIElement, depth: Int, clip: ClosedRange<CGFloat>, inTabGroup: Bool) {
 
             guard depth < maximumDepth, items.count < maximumElements,
@@ -284,6 +288,29 @@ enum PaletteSource {
                 if pageURL == nil, role == "AXWebArea",
                    let url = try? child.attribute("AXURL") as NSURL? {
                     pageURL = url as URL
+                }
+
+                // A calendar event exposes no control, only its text: offer the
+                // card its time sits in, opened by a real click.
+                if role == Role.staticText.rawValue {
+                    let value = ((try? child.attribute(.value) as String?) ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if PaletteSearch.isEventTime(value),
+                       let event = Accessibility.calendarEvent(forTimeText: child, time: value),
+                       event.frame.intersects(windowFrame),
+                       !eventFrames.contains(event.frame) {
+                        eventFrames.append(event.frame)
+                        items.append(PaletteItem(
+                            kind: .element,
+                            label: event.title,
+                            context: event.time,
+                            role: Role.group.rawValue,
+                            element: event.element,
+                            frame: event.frame.convertToCocoa(),
+                            clickInsteadOfPress: true
+                        ))
+                    }
+                    continue
                 }
 
                 let enabled = (try? child.attribute(.enabled) as Bool?) ?? true
@@ -343,6 +370,13 @@ enum PaletteSource {
         let windowRole: String = (try? window.attribute(.role)) ?? ""
         let windowSubrole: String = (try? window.attribute(.subrole)) ?? ""
         inDialog = windowRole == "AXSheet" || windowSubrole.hasSuffix("Dialog")
+
+        // The focused page first, when the window's own tree does not list it
+        // (see `Accessibility.unlistedSubtrees`): its AXWebArea is then the
+        // page the user sees, and its controls come before stale ones.
+        for subtree in Accessibility.unlistedSubtrees(of: window, in: app) {
+            traverse(subtree, depth: 0, clip: windowFrame.minX...windowFrame.maxX, inTabGroup: false)
+        }
 
         traverse(window, depth: 0, clip: windowFrame.minX...windowFrame.maxX, inTabGroup: false)
 
