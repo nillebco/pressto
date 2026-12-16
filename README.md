@@ -63,7 +63,7 @@ These come from Scoot. **Element labels** use the macOS accessibility APIs to fi
   <img src="./Assets/Examples/element-nav.png" alt="Element labels" />
 </p>
 
-The **grid** divides every connected screen into equal cells, each with its own sequence; ⇧⌘= and ⇧⌘- change the cell size (30–200 pt):
+The **grid** divides every connected screen into equal cells, each with its own sequence; ⇧⌘= and ⇧⌘- change the cell size (30–200 pt; in element mode, the same keys resize the labels, 6–22 pt):
 
 <p align="center">
   <img src="./Assets/Examples/grid-nav.png" alt="The grid" />

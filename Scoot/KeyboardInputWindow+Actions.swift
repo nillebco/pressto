@@ -12,14 +12,35 @@ extension KeyboardInputWindow {
         redrawJumpViews()
     }
 
+    /// ⇧⌘= / ⇧⌘-: the cell size in grid mode, the label size in element mode.
     @IBAction func increaseGridSize(_ sender: NSMenuItem) {
+        if activeJumpMode == .element {
+            modifyElementLabelSize(by: UserSettings.Constants.Sliders.elementViewFontSize.step)
+            return
+        }
         let delta = UserSettings.Constants.Sliders.targetGridCellSideLength.step
         modifyGridSize(by: delta)
     }
 
     @IBAction func decreaseGridSize(_ sender: NSMenuItem) {
+        if activeJumpMode == .element {
+            modifyElementLabelSize(by: -UserSettings.Constants.Sliders.elementViewFontSize.step)
+            return
+        }
         let delta = UserSettings.Constants.Sliders.targetGridCellSideLength.step
         modifyGridSize(by: -delta)
+    }
+
+    func modifyElementLabelSize(by delta: Double) {
+        let config = UserSettings.Constants.Sliders.elementViewFontSize
+
+        UserSettings.shared.elementViewFontSize = clamp(
+            UserSettings.shared.elementViewFontSize + delta,
+            minValue: config.min,
+            maxValue: config.max
+        )
+
+        redrawJumpViews()
     }
 
     func modifyGridSize(by delta: Double) {
