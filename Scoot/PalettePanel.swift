@@ -81,6 +81,8 @@ final class PaletteController: NSObject {
         panel.setFrameOrigin(origin)
         present()
 
+        OSLog.main.log("Palette: show over \(windowFrame.map { "\($0)" } ?? "no window", privacy: .public) on \(screen.localizedName, privacy: .public) at \(NSStringFromRect(self.panel.frame), privacy: .public), onActiveSpace: \(self.panel.isOnActiveSpace, privacy: .public), occlusion visible: \(self.panel.occlusionState.contains(.visible), privacy: .public)")
+
         showGeneration += 1
         verifyVisible(generation: showGeneration, rebuilt: false)
     }
@@ -98,6 +100,9 @@ final class PaletteController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, generation == self.showGeneration else { return }
+                #if DEBUG
+                self.logWindowServerState()
+                #endif
                 if self.panel.isVisible && self.panel.isKeyWindow {
                     return
                 }
@@ -188,6 +193,30 @@ final class PaletteController: NSObject {
         onCancel?()
     }
 
+    #if DEBUG
+    /// What the window server thinks of the panel, and which windows sit above
+    /// it where it should be drawn: AppKit can report a visible, key panel the
+    /// user never sees.
+    private func logWindowServerState() {
+        let number = CGWindowID(panel.windowNumber)
+        let all = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let own = all.first { ($0[kCGWindowNumber as String] as? CGWindowID) == number }
+        let above = (CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], number) as? [[String: Any]]) ?? []
+        let screenHeight = NSScreen.screens.first?.frame.height ?? 0
+        let cgFrame = CGRect(x: panel.frame.minX, y: screenHeight - panel.frame.maxY, width: panel.frame.width, height: panel.frame.height)
+        let covering = above.compactMap { info -> String? in
+            guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds),
+                  rect.intersects(cgFrame) else { return nil }
+            let owner = info[kCGWindowOwnerName as String] as? String ?? "?"
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            let alpha = info[kCGWindowAlpha as String] as? Double ?? 1
+            return "\(owner) layer=\(layer) alpha=\(alpha) \(rect)"
+        }
+        OSLog.main.log("Palette: window server: onscreen=\(own != nil, privacy: .public) layer=\(own?[kCGWindowLayer as String] as? Int ?? -1, privacy: .public) alpha=\(own?[kCGWindowAlpha as String] as? Double ?? -1, privacy: .public) occlusionVisible=\(self.panel.occlusionState.contains(.visible), privacy: .public) onActiveSpace=\(self.panel.isOnActiveSpace, privacy: .public) covering=[\(covering.joined(separator: "; "), privacy: .public)]")
+    }
+    #endif
+
     // MARK: - Layout
 
     private func makePanel() -> PalettePanel {
@@ -203,7 +232,10 @@ final class PaletteController: NSObject {
             backing: .buffered,
             defer: false
         )
-        panel.level = .modalPanel
+        // Above the Dock's level (20): the Dock can leave a full-screen window
+        // there on one display (seen on a PA32 desktop Space), and a lower panel
+        // is then reported visible and key yet drawn underneath it.
+        panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

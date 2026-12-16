@@ -505,8 +505,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.currentApp = NSWorkspace.shared.frontmostApplication
 
         guard let app = currentApp else {
+            OSLog.main.log("Palette: no frontmost app")
             return
         }
+
+        OSLog.main.log("Palette: hotkey for \(app.bundleIdentifier ?? "?", privacy: .public)")
 
         let windowFrame = PaletteSource.focusedWindowFrame(of: app)
         let pid = app.processIdentifier
